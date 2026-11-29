@@ -44,6 +44,15 @@ integrity (unique ids, resolvable and acyclic parent and dependency
 graphs). The evaluation and the deferred-entity decisions are in
 `docs/DATA_MODEL_PROPOSAL.md`.
 
+Implementation status (2026-11-29, Prompt 6): `Task` gained an
+optional `serves` field (decision or assumption ids the task
+serves), validated by `save_state`; stored states without it load
+with `serves == []`. It is the link that lets
+`src/world/research.py` flag the tasks new evidence affects. The
+research pilot maps the thesis, bull and bear cases, valuation
+artifact references, and human approval onto the entities above;
+see `experiments/research-pilot/PROTOCOL.md`.
+
 ## Design principles
 
 1. **Small core, layered domains.** A handful of generic entities; investment

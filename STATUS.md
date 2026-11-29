@@ -4,13 +4,13 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-11-28** (Mission Day 17, Prompt 5). **Version:** 0.1.0.
+**Updated 2026-11-29** (Mission Day 18, Prompt 6). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 560 passing, 0 failing (full suite run locally
-2026-11-28, Python 3.12.3, on the Prompt 5 branch tree; the
-Prompt 5 pass added 15 tests for the provenance queries).
+**Tests:** 572 passing, 0 failing (full suite run locally
+2026-11-29, Python 3.12.3, on the Prompt 6 branch tree; the
+Prompt 6 pass added 12 tests for the research pilot).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
@@ -85,6 +85,20 @@ Core dependency-free (stdlib only).
   shipped code path (R1, R2, C1, n=3 per cell). Preservation at
   or near the #003 structured level; no revision regression
   from projection. PRELIMINARY.
+- **Prompt 6 research pilot (2026-11-29):** `src/world/research.py`
+  builds a research project state, challenges the thesis, approves
+  it as a human, and flags everything new evidence affects, with
+  `Task.serves` linking tasks to the decisions and assumptions
+  they serve. Scripted pilot (`demo/research_pilot.py`, fictional
+  company, illustrative figures) runs collect, evaluate,
+  challenge, human approve, and new evidence as seqs 1 to 5; the
+  new evidence flags one decision and two tasks, the revised
+  thesis is weakened by the invalidated assumption, and a fresh
+  process resumes it from the world file alone. SCRIPTED RUN
+  ONLY: the roles are fixed scripts, not models, and no investment
+  conclusion is claimed. Full record:
+  `experiments/research-pilot/PROTOCOL.md` and
+  `experiments/research-pilot/results/run-2026-11-29.json`.
 - **Prompt 5 provenance queries (2026-11-28):** `src/world/provenance.py`
   derives per-entity provenance and the five Prompt 5 queries from
   committed snapshots and the verdict log, with no schema change:

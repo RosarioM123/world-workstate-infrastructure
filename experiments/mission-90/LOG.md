@@ -1647,3 +1647,67 @@ push, per the Day 15 convention)
 credentials); Prompt 6 (investment research pilot) is next in the
 sequence. Prompt 3's proposed-only items still wait for Rosario's
 review. Open decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).
+
+## Day 18 - 2026-11-29 (Prompt 6, Phase 4)
+
+**Problem:** Prompt 6 (investment research pilot) has no end-to-end
+workflow in the shipped code. The pieces exist (AgentState,
+provenance reverse index, continuation packet) but nothing ties
+them into the research loop: collect evidence, evaluate
+assumptions, challenge thesis, human approves decisions, new agent
+resumes without prior conversation, new evidence flags affected
+assumptions, decisions, and tasks. One gap blocks the last step:
+Task has no link to the decision or assumption it serves, so no
+code can flag which tasks new evidence affects. Note: the existing
+`experiments/prompt6/` directory is the 2026-11-05 validation and
+release package under an older numbering, not this prompt; the
+pilot lives in `experiments/research-pilot/`.
+
+**Decision:** (1) `Task.serves`, a new optional field validated by
+`validate_state`, backward compatible (old states load with
+`serves == []`). (2) `src/world/research.py`:
+`new_research_project` (thesis starts `proposed`; bull and bear
+cases as assumptions; valuation evidence as an artifact
+reference), `affected_by_evidence` (direct plus supersession,
+serving-task, dependency, and subtask spread; KeyError on an
+unknown id), `thesis_challenge_report` (unsupported decisions,
+proposed decisions, low-confidence and invalidated assumptions,
+open questions, blocked tasks), `approve_decision` (pure,
+proposed to accepted). Human approval is saved with actor
+`human-reviewer`, documented as a convention since actor is
+self-asserted. (3) Acceptance tests written first (12).
+(4) Scripted demo with a preregistered protocol on a fictional
+company with illustrative figures, plus a fresh-process resume
+script. The pilot measures workflow mechanics, not investment
+conclusions, and no real company or figure is used.
+
+**Correction during the run:** the protocol first expected the
+resume's next action to be the first remaining task; the packet
+rule is `next_actions` first, so the protocol was corrected to
+the measured value ("Price the initiation note against the
+revised thesis"). One mypy catch: the `serves` validation loop
+reused the name `target`, already bound as `Decision | None`
+earlier in `validate_state`; renamed to `served_id`.
+
+**Verification:** baseline 560 passed before changes; final full
+suite 572 passed, 0 failed, 1 warning. Ruff check and format
+clean on changed code; mypy clean on `src/world`. Demo run end
+to end: seqs 1 to 5 as preregistered; ev-delay flags d-delay,
+t-remodel, t-redraft; ev-confirm flags d-thesis-v2 and
+a-schedule; final report weakens d-thesis-v2; verify() True.
+Fresh-process resume recovers the accepted thesis, the weakened
+flag, the impact set, and the next action; verify() True. No em
+dashes in new or changed lines.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after the
+push, per the Day 15 convention)
+- feat: investment research pilot workflow (Prompt 6)
+- docs: Day 18 mission log, changelog, status, counts to 572, state-model and demo notes
+
+**What remains:** the pilot is scripted, not a real two-model
+run; the company is fictional with illustrative figures, so no
+investment conclusion is claimed and no real research user has
+tried it. Prompt 7 (developer experience) is next in the
+sequence. Prompt 3's proposed-only items still wait for Rosario's
+review. Open decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8,
+L-6/F3b).

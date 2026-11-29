@@ -7,6 +7,34 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 6 investment research pilot (2026-11-29, Mission Day
+  18). `src/world/research.py`: `new_research_project` builds a
+  research project state (objective, research questions, thesis
+  Decision starting `proposed`, bull and bear case Assumptions,
+  valuation Evidence whose source is an artifact reference,
+  tasks with owners and `serves` links); `affected_by_evidence`
+  flags everything one new evidence item affects (decisions
+  citing it, assumptions it validated, decisions superseding an
+  affected decision, tasks serving an affected decision or
+  assumption, dependent tasks, subtasks); `thesis_challenge_report`
+  lists what a challenger should attack (unsupported decisions,
+  unapproved proposed decisions, low-confidence assumptions,
+  invalidated assumptions, open questions, blocked tasks);
+  `approve_decision` moves a proposed decision to accepted (pure;
+  the approval is saved with actor `human-reviewer`, a
+  convention, since actor is self-asserted). `Task.serves` is a
+  new optional field in `src/world/handoff.py`, validated by
+  `save_state`; stored states without it load with `serves == []`.
+  Scripted pilot in `demo/research_pilot.py` with a fresh-process
+  resume in `demo/research_pilot_resume.py` and a preregistered
+  protocol in `experiments/research-pilot/PROTOCOL.md`: on a
+  fictional company with illustrative figures, the five-step loop
+  (collect, evaluate, challenge, human approve, new evidence)
+  commits seqs 1 to 5, the new evidence flags one decision and
+  two tasks, and the resumed process recovers the accepted thesis,
+  the weakened flag, and the next action from the world file
+  alone. 12 acceptance tests in `tests/test_research.py`,
+  including an end-to-end subprocess test of both demo scripts.
 - Prompt 5 provenance and verification queries (2026-11-28,
   Mission Day 17). `src/world/provenance.py` answers the five
   Prompt 5 queries as derived views over the committed snapshots

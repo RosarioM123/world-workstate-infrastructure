@@ -49,8 +49,8 @@ sub-claims, and falsifiability conditions: `research/HYPOTHESIS.md`.
 ![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)
 
 **Status:** v0.1.0 primitive. Working prototype, not deployed,
-not production-ready, no external users. 560 tests in the suite
-(count as of 2026-11-28; pytest on Python 3.11 to 3.13, ruff and
+not production-ready, no external users. 572 tests in the suite
+(count as of 2026-11-29; pytest on Python 3.11 to 3.13, ruff and
 mypy in a separate lint job on Python 3.12). Research
 documentation: `research/RESEARCH_OVERVIEW.md`. Reproduction:
 `REPRODUCE.md`. Two-process demonstration: `demo/`.
@@ -109,7 +109,14 @@ database, so two processes sharing a name always agree.
   depend on a source, which live conclusions are no longer
   supported) from the committed snapshots and the verdict log,
   with no schema change; human approval is reported as unknown,
-  never inferred.
+  never inferred. The research pilot (`src/world/research.py`)
+  builds a research project state (thesis starting proposed,
+  bull and bear cases, valuation artifact reference, tasks with
+  owners and links to the decisions they serve), challenges the
+  thesis, approves it as a human, and flags everything new
+  evidence affects; the scripted pilot (`demo/research_pilot.py`,
+  fictional company, illustrative figures) runs the full loop
+  and a fresh process resumes it from the world file alone.
 
 Full diagram, component inventory, data flow, and trust
 boundaries: `docs/architecture.md` (editable source:
@@ -129,7 +136,7 @@ mapping each claim to its source artifact, is
   holding throughout, with a mutation test proving the checker
   can fail. **VERIFIED** (`spec/model_check.py`,
   `docs/spec/protocol-verification.md`).
-- The suite is 560 tests passing (2026-11-28), covering the
+- The suite is 572 tests passing (2026-11-29), covering the
   protocol, invariant judging, tamper fuzzing (500 of 500 seeded
   mutations detected, DOCUMENTED), Hypothesis stateful testing
   against a reference model (DOCUMENTED), crash injection, and an
@@ -448,7 +455,7 @@ just documentation:
 
 Boundary, stated plainly: tamper-evident, not immutable, and the
 database cannot name the rule set that judged a historical
-version (see Current limitations). The 560-test suite exercises
+version (see Current limitations). The 572-test suite exercises
 each guarantee above, and the commit protocol behind them is
 model-checked separately (`docs/spec/protocol-verification.md`).
 
@@ -570,7 +577,7 @@ none.
 
 ```bash
 pip install -e ".[test]"
-python -m pytest tests/ -q                       # full suite (560 tests on the current tree)
+python -m pytest tests/ -q                       # full suite (572 tests on the current tree)
 python3 spec/model_check.py                      # model checker + mutation test
 python tools/bench_world.py                      # primitive benchmarks
 python tools/bench_contention.py                 # contention profile
@@ -614,7 +621,7 @@ Pointers: `src/world_engine/` (kernel), `src/world_sdk/`,
                       signing, field crypto, transcript producer
 /src/world_engine     legacy demo kernel (see above)
 /src/world_sdk        legacy offline client SDK (docs/SDK.md)
-/tests                560 tests: primitive, kernel, SDK, API, security
+/tests                572 tests: primitive, kernel, SDK, API, security
 /spec                 protocol model checker, TLA+ transcription,
                       linearizability and deterministic-simulation checkers
 /research             research overview, hypothesis, limitations, related

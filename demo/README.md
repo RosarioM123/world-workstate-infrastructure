@@ -151,3 +151,28 @@ Verdict log (every attempt, committed and rejected):
   or beat the structured state; see
   `experiments/experiment-003/REPORT.md` before generalizing from
   this demo.
+
+## Research pilot demo (Prompt 6)
+
+`research_pilot.py` plus `research_pilot_resume.py` run the
+investment research workflow on a fictional company with
+illustrative figures (Harborline Renewables; see
+`experiments/research-pilot/PROTOCOL.md` for the preregistered
+scenario and expected measurements). Five scripted steps: a
+collector starts the project, an evaluator adds confirming
+evidence, a challenger revises the unsupported thesis, a human
+approves the revision, and new evidence arrives that invalidates
+an assumption. The pilot then measures what the new evidence
+affects and what it weakens, and the resume script, a fresh
+process, recovers the accepted thesis, the weakened flag, the
+impact set, and the next action from the world file alone.
+Nothing in it is an investment conclusion, and the roles are
+fixed scripts, not models. The pilot world lives in
+`demo/demo-data/` (gitignored); set `WORLD_DEMO_DIR` to relocate
+it. Results are recorded in
+`experiments/research-pilot/results/run-2026-11-29.json`.
+
+```bash
+.venv/bin/python demo/research_pilot.py
+.venv/bin/python demo/research_pilot_resume.py
+```
