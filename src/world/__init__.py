@@ -28,10 +28,18 @@ from .provenance import (
     state_diff,
     unsupported_conclusions,
 )
+from .research import (
+    HUMAN_REVIEWER_ACTOR,
+    affected_by_evidence,
+    approve_decision,
+    new_research_project,
+    thesis_challenge_report,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "HUMAN_REVIEWER_ACTOR",
     "AgentState",
     "ConflictError",
     "Decision",
@@ -41,6 +49,8 @@ __all__ = [
     "Task",
     "World",
     "__version__",
+    "affected_by_evidence",
+    "approve_decision",
     "classify_evidence",
     "continuation_packet",
     "decisions_for_evidence",
@@ -50,10 +60,12 @@ __all__ = [
     "explain_decision",
     "fieldcrypto",
     "load_state",
+    "new_research_project",
     "packet_from_state",
     "reconstruct_provenance",
     "render_packet_text",
     "save_state",
     "state_diff",
+    "thesis_challenge_report",
     "unsupported_conclusions",
 ]

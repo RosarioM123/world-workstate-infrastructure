@@ -201,6 +201,9 @@ class Task:
     (self-asserted, like the version log's ``actor``; it is data, not
     a permission). ``parent_id`` links a subtask to its parent task,
     and ``depends_on`` lists task ids that must finish first.
+    ``serves`` lists the decision or assumption ids the task serves
+    (Prompt 6): it is the link that lets new evidence flag the tasks
+    it affects, through the decisions and assumptions they serve.
     """
 
     title: str
@@ -209,6 +212,7 @@ class Task:
     owner: str = ""
     parent_id: str | None = None
     depends_on: list[str] = field(default_factory=list)
+    serves: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.status not in TASK_STATUSES:
@@ -232,6 +236,7 @@ class Task:
             owner=str(data.get("owner", "")),
             parent_id=None if parent_id is None else str(parent_id),
             depends_on=[str(t) for t in data.get("depends_on", [])],
+            serves=[str(s) for s in data.get("serves", [])],
         )
 
 
@@ -293,7 +298,8 @@ def validate_state(state: AgentState) -> None:
     - non-empty task ids are unique; a task's ``parent_id`` resolves
       to a task in the same state, is not the task itself, and parent
       chains have no cycles; every ``depends_on`` entry resolves, is
-      not the task itself, and the dependency graph has no cycles.
+      not the task itself, and the dependency graph has no cycles;
+      every ``serves`` entry resolves to a decision or assumption id.
     """
     decision_ids: set[str] = set()
     for d in state.decisions:
@@ -366,7 +372,14 @@ def validate_state(state: AgentState) -> None:
                 raise ValueError(f"duplicate task id {t.id!r}")
             task_ids.add(t.id)
     by_task_id = {t.id: t for t in state.tasks if t.id}
+    servable_ids = decision_ids | assumption_ids
     for t in state.tasks:
+        for served_id in t.serves:
+            if served_id not in servable_ids:
+                raise ValueError(
+                    f"task {t.id or t.title!r} serves unknown decision "
+                    f"or assumption id {served_id!r}"
+                )
         if t.parent_id is not None:
             if t.id and t.parent_id == t.id:
                 raise ValueError(f"task {t.id!r} cannot be its own parent")

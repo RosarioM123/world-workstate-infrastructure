@@ -1,0 +1,49 @@
+{
+  "world": "research-harborline",
+  "seqs": {
+    "start": 1,
+    "evaluate": 2,
+    "challenge": 3,
+    "approve": 4,
+    "new_evidence": 5
+  },
+  "challenge_before_revision": {
+    "unsupported_decisions": [
+      "thesis"
+    ],
+    "proposed_decisions": [
+      "thesis"
+    ]
+  },
+  "ev_delay_impact": {
+    "decisions": [
+      "d-delay"
+    ],
+    "assumptions": [],
+    "tasks": [
+      "t-remodel",
+      "t-redraft"
+    ]
+  },
+  "ev_confirm_impact": {
+    "decisions": [
+      "d-thesis-v2"
+    ],
+    "assumptions": [
+      "a-schedule"
+    ],
+    "tasks": []
+  },
+  "final_challenge_report": {
+    "unsupported_decisions": [
+      {
+        "decision_id": "d-thesis-v2",
+        "kind": "weakened_by_invalidated_assumption"
+      }
+    ],
+    "proposed_decisions": [],
+    "blocked_tasks": []
+  },
+  "verify": true,
+  "figures": "illustrative; company fictional; no investment conclusion"
+}
