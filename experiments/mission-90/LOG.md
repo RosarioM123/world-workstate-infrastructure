@@ -1711,3 +1711,93 @@ tried it. Prompt 7 (developer experience) is next in the
 sequence. Prompt 3's proposed-only items still wait for Rosario's
 review. Open decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8,
 L-6/F3b).
+
+## Day 19 - 2026-11-30 (Prompt 7, Phase 4)
+
+**Problem:** Prompt 7 asks for the new-developer journey:
+discover, understand, install, create project, init state,
+connect agent, persist, retrieve, resume, inspect history, with
+a real example working unaided and a clean-environment test.
+Probed live before any change: `world update`, `update-many`,
+`import`, and `import-transcript` with a missing input file
+raise an uncaught `FileNotFoundError` traceback; `WORLD_DIR`
+pointing at a file tracebacks with `FileExistsError` from
+`World.__init__`, naming neither the variable nor the fix;
+`world serve --invariants` with an unimportable module or a
+missing attribute tracebacks; there is no `--version` and no
+way to list worlds; the agent-facing handoff API has no runnable
+minimal example; and no API reference exists for the `world`
+package (`docs/SDK.md` covers only the legacy `world_sdk`).
+
+**Proposed change:** (1) CLI recoverable errors: `main()`
+catches `OSError` and `sqlite3.Error` as one-line `error:`
+messages with exit 1; `World.__init__` wraps storage-dir
+creation so a bad `WORLD_DIR` raises `ValueError` naming the
+variable and the path; `_load_invariants` converts an
+unimportable module or a missing attribute into `ValueError`.
+(2) `world --version` and `world list` (JSON, skipping `.db`
+files without the primitive's `versions` table). (3) New
+`examples/handoff_quickstart.py`: save state, load by name from
+a fresh handle, continuation packet, verify. (4) New
+`docs/API.md`, every signature verified against the code with
+`inspect`. (5) Clean-environment verification in a fresh venv.
+(6) Tests for each new clean-error path, `list`, `--version`,
+and subprocess tests for both examples.
+
+**Risks and dependencies:** The `main()` catch is narrow
+(`OSError`, `sqlite3.Error` at the CLI boundary only); core
+behavior is unchanged. `world list` opens candidates read-only
+and skips unreadable files, so a corrupt file cannot break the
+listing. The API doc is verified signature by signature.
+Depends on the existing CLI test conventions and the demo
+subprocess test pattern. No schema change, no new dependency, no
+Prompt 3 proposed-only item.
+
+**Acceptance criteria:** Each probed traceback now exits 1 with
+a one-line `error:` and no traceback; `--version` and `list`
+work; both quickstarts run unaided in a fresh venv after
+`pip install -e .`; every signature in `docs/API.md` matches
+the code; full suite green; ruff and mypy clean; no em dashes;
+no section 8 item implemented.
+
+**Changes:** `src/world/cli.py` (error catches, `_load_invariants`,
+`--version`, `list`); `src/world/core.py` (storage-dir config
+error); `examples/handoff_quickstart.py` (new);
+`docs/API.md` (new); `tests/test_world_cli.py` (11 new tests);
+`tests/test_examples.py` (new, 2 tests); README counts 572 to
+585 (5 places) plus handoff quickstart, API doc, `--version`,
+and `list` pointers; CHANGELOG Prompt 7 entry; STATUS.md header
+date 2026-11-30, counts to 585, Prompt 7 note.
+
+**Verification:** baseline 572 passed before changes; final
+full suite 585 passed, 0 failed, 1 warning. Targeted CLI and
+example tests 55 passed. Clean-environment test: fresh venv,
+`pip install -e .` installed world-engine 0.1.0, both
+quickstarts ran unaided, CLI smoke run passed (`--version`,
+`init`, `update`, `state`, `verify`, `list`), missing `--file`
+exits 1 with a one-line error and no traceback, `world serve`
+without the server extra exits 2 naming the extra. Ruff check
+and format clean on changed code; mypy clean on `src/world`.
+No em dashes in new or changed lines.
+
+**Correction during the run:** the handoff example first tried
+`from world import Assumption` and failed with ImportError.
+That is the D-8 gap itself: `Assumption`, `project_state`,
+`revision_chain`, and `validate_state` are importable only
+from `world.handoff`. The example imports from `world.handoff`
+and the API doc records the split, leaving the export decision
+to Rosario instead of closing it silently.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after
+the push, per the Day 15 convention)
+- feat: recoverable CLI errors, --version, and world list (Prompt 7)
+- feat: handoff quickstart example, API reference, example tests (Prompt 7)
+- docs: Day 19 mission log, changelog, status, counts to 585
+
+**What remains:** Prompt 7 is done for the shipped surface; the
+concrete next decision is D-8 (export the four handoff names
+from `world` or keep the documented split). Prompt 8
+(security and reliability) is next in the sequence. Prompt 3's
+proposed-only items still wait for Rosario's review. The real
+two-model run from Prompt 4 still needs credentials. Open
+decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).

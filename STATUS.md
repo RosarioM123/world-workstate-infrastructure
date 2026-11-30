@@ -4,13 +4,14 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-11-29** (Mission Day 18, Prompt 6). **Version:** 0.1.0.
+**Updated 2026-11-30** (Mission Day 19, Prompt 7). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 572 passing, 0 failing (full suite run locally
-2026-11-29, Python 3.12.3, on the Prompt 6 branch tree; the
-Prompt 6 pass added 12 tests for the research pilot).
+**Tests:** 585 passing, 0 failing (full suite run locally
+2026-11-30, Python 3.12.3, on the Prompt 7 branch tree; the
+Prompt 7 pass added 13 tests: 11 CLI clean-error / list /
+version tests and 2 example subprocess tests).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
@@ -85,6 +86,17 @@ Core dependency-free (stdlib only).
   shipped code path (R1, R2, C1, n=3 per cell). Preservation at
   or near the #003 structured level; no revision regression
   from projection. PRELIMINARY.
+- **Prompt 7 developer experience (2026-11-30):** missing input
+  files, a `$WORLD_DIR` naming a file, and bad `--invariants`
+  specs are now one-line CLI errors instead of tracebacks;
+  `world --version` and `world list` exist; a runnable handoff
+  quickstart (`examples/handoff_quickstart.py`) and a typed API
+  reference (`docs/API.md`) cover the agent-facing surface.
+  Verified in a fresh venv: `pip install -e .`, both quickstarts,
+  and a CLI smoke run all pass unaided. The handoff example
+  imports `Assumption` from `world.handoff`, not from `world`:
+  the top-level export gap is open decision D-8, still waiting
+  for Rosario's call.
 - **Prompt 6 research pilot (2026-11-29):** `src/world/research.py`
   builds a research project state, challenges the thesis, approves
   it as a human, and flags everything new evidence affects, with

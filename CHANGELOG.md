@@ -7,6 +7,27 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 7 developer experience (2026-11-30, Mission Day 19).
+  CLI recoverable errors: a missing or unreadable input file, an
+  unwritable export path, or an unopenable storage file now exits
+  1 with a one-line `error:` naming the file, instead of a
+  traceback (`update`, `update-many`, `import`,
+  `import-transcript`); a `$WORLD_DIR` naming a file raises a
+  `ValueError` naming the variable and the path; `world serve
+  --invariants` with an unimportable module or a missing
+  attribute is a clean error naming the module or attribute.
+  `world --version` prints the installed version;
+  `world list` prints the worlds in the storage dir as JSON,
+  skipping `.db` files that are not WORLD databases.
+  `examples/handoff_quickstart.py` is a runnable minimal example
+  of the agent handoff (save state, load by name from a fresh
+  handle, continuation packet, verify). `docs/API.md` is a typed
+  reference for the public `world` surface, every signature
+  verified against the code. Verified in a fresh venv:
+  `pip install -e .` then both quickstarts and a CLI smoke run
+  (`--version`, `init`, `update`, `state`, `verify`, `list`)
+  all pass unaided. 13 new tests (11 CLI, 2 example subprocess
+  tests).
 - Prompt 6 investment research pilot (2026-11-29, Mission Day
   18). `src/world/research.py`: `new_research_project` builds a
   research project state (objective, research questions, thesis
