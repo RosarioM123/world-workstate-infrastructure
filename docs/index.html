@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WORLD: the notebook that never forgets</title>
+<style>
+  :root { --ink:#1a1a2e; --muted:#5b5b74; --paper:#fafaf9; --card:#ffffff; --line:#e7e5e0; --blue:#2563eb; --green:#15803d; --red:#b91c1c; --amber:#fef3c7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--paper); color:var(--ink); }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 32px 18px 64px; }
+  h1 { font-size: 40px; margin: 8px 0 4px; letter-spacing: -0.02em; }
+  .tag { font-size: 19px; color: var(--muted); margin: 0 0 6px; }
+  .plain { font-size: 17px; line-height: 1.55; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin: 18px 0; }
+  .card h2 { margin: 0 0 6px; font-size: 21px; }
+  .card p.hint { color: var(--muted); margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
+  label { display:block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input[type=text], textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; font-family: inherit; background: #fff; }
+  textarea { min-height: 58px; resize: vertical; }
+  button { appearance: none; border: 0; border-radius: 999px; padding: 11px 18px; font-size: 15px; font-weight: 600; cursor: pointer; background: var(--blue); color: #fff; margin: 10px 8px 0 0; }
+  button.secondary { background: #e9e9eb; color: var(--ink); }
+  button.danger { background: var(--red); }
+  button:disabled { opacity: .45; cursor: default; }
+  ul { margin: 8px 0; padding-left: 20px; line-height: 1.55; }
+  .empty { color: var(--muted); font-size: 15px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--amber); color: #92400e; margin-left: 8px; vertical-align: middle; }
+  .ok { color: var(--green); font-weight: 700; }
+  .bad { color: var(--red); font-weight: 700; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
+  .packet { background: #f4f6ff; border: 1px solid #dbe3ff; border-radius: 12px; padding: 14px 16px; line-height: 1.55; font-size: 15px; }
+  .gone { opacity: .38; }
+  footer { color: var(--muted); font-size: 14px; line-height: 1.6; margin-top: 28px; }
+  a { color: var(--blue); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>WORLD</h1>
+  <p class="tag">The notebook that never forgets, so the next helper can keep working.</p>
+  <p class="plain">Try it yourself, right here in your browser. One helper starts a job and writes everything in the notebook. That helper leaves. A brand new helper, who knows nothing, reads only the notebook and picks the job back up. That is the whole idea of WORLD.</p>
+
+  <div class="card" id="stepA">
+    <h2>Step 1. Agent A starts a job <span class="badge">you are Agent A</span></h2>
+    <p class="hint">We filled in a small example job. You can change any words you like, add your own decision, then save it to WORLD.</p>
+    <label>The job (objective)</label>
+    <input type="text" id="objective" value="Pick the best battery supplier for a small factory">
+    <label>A decision Agent A made</label>
+    <input type="text" id="decision" value="Use Supplier North, not Supplier South">
+    <label>The proof for that decision (evidence)</label>
+    <input type="text" id="evidence" value="North costs 8 dollars per battery and delivers in 5 days. South costs 9 dollars and delivers in 12 days.">
+    <label>A job still left to do (task)</label>
+    <input type="text" id="task" value="Ask North for a discount if we order 1,000 batteries">
+    <div>
+      <button id="addExtra">Add one more decision</button>
+      <button id="saveBtn">Save to WORLD</button>
+    </div>
+    <ul id="extraList"></ul>
+    <p id="saveMsg" class="empty">Nothing saved yet.</p>
+  </div>
+
+  <div class="card" id="stepB">
+    <h2>Step 2. Agent A goes away</h2>
+    <p class="hint">In real life the helper stops, the chat closes, a different computer takes over. Press the button. Agent A's own memory is wiped. Only the notebook survives.</p>
+    <button id="leaveBtn" class="danger" disabled>Agent A leaves and forgets everything</button>
+    <p id="leaveMsg" class="empty">Agent A is still here.</p>
+  </div>
+
+  <div class="card" id="stepC">
+    <h2>Step 3. Agent B arrives, knowing nothing</h2>
+    <p class="hint">Agent B never saw Step 1. It may only read what WORLD saved. See what it can rebuild.</p>
+    <button id="resumeBtn" disabled>Agent B, read WORLD and resume the job</button>
+    <div id="packet" style="margin-top:12px"></div>
+    <p id="quiz" style="margin-top:12px"></p>
+  </div>
+
+  <div class="card" id="stepD">
+    <h2>Step 4. Try to cheat the notebook</h2>
+    <p class="hint">Every page in WORLD is stamped with a secret fingerprint (a hash) that links to the page before it. If someone secretly changes a word, the fingerprints stop matching and WORLD catches it. Try it.</p>
+    <button id="tamperBtn" class="secondary" disabled>Sneakily change one word</button>
+    <button id="verifyBtn" class="secondary" disabled>Check the notebook</button>
+    <button id="restoreBtn" class="secondary" disabled>Put it back</button>
+    <p id="verifyMsg" class="empty">Save something first, then try cheating.</p>
+  </div>
+
+  <footer>
+    <p><strong>What just happened?</strong> Your browser did the same steps the real WORLD does: it saved a job as linked pages, stamped each page with a SHA-256 fingerprint, threw away the first helper's memory, rebuilt the job from the saved pages alone, and caught a secret edit. The full WORLD is a Python program that does this for real work, with 585 checks (tests) that all pass.</p>
+    <p>See the real code: <a href="https://github.com/RosarioM123/world-workstate-infrastructure">github.com/RosarioM123/world-workstate-infrastructure</a>. This page is a small demo that runs only in your browser; nothing you type here is sent anywhere, and it is saved only in your own browser.</p>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const storeKey = "world-demo-state-v1";
+let state = null;      // what WORLD saved: {objective, entries:[{kind,text,hash}], version}
+let tampered = false;
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function buildState() {
+  const entries = [];
+  const add = async (kind, text) => {
+    const prev = entries.length ? entries[entries.length - 1].hash : "START";
+    const hash = await sha256(prev + "|" + kind + "|" + text);
+    entries.push({ kind, text, hash });
+  };
+  await add("decision", $("decision").value.trim());
+  await add("evidence", $("evidence").value.trim());
+  await add("task", $("task").value.trim());
+  for (const li of document.querySelectorAll("#extraList li")) {
+    await add("decision", li.textContent);
+  }
+  return { objective: $("objective").value.trim(), entries, version: entries.length };
+}
+
+async function verifyChain(s) {
+  let prev = "START";
+  for (const e of s.entries) {
+    const h = await sha256(prev + "|" + e.kind + "|" + e.text);
+    if (h !== e.hash) return false;
+    prev = e.hash;
+  }
+  return true;
+}
+
+function persist() {
+  localStorage.setItem(storeKey, JSON.stringify(state));
+}
+
+function loadPersisted() {
+  try {
+    const raw = localStorage.getItem(storeKey);
+    if (raw) { state = JSON.parse(raw); afterSave("Loaded the job you saved earlier in this browser."); }
+  } catch (e) { /* fresh start */ }
+}
+
+function afterSave(msg) {
+  $("saveMsg").innerHTML = msg + "<br>Saved pages: <strong>" + state.entries.length + "</strong>. Last fingerprint: <span class='mono'>" + state.entries[state.entries.length - 1].hash.slice(0, 24) + "...</span>";
+  $("leaveBtn").disabled = false;
+  $("tamperBtn").disabled = false;
+  $("verifyBtn").disabled = false;
+}
+
+$("addExtra").addEventListener("click", () => {
+  const text = prompt("Write one more decision Agent A made:");
+  if (text && text.trim()) {
+    const li = document.createElement("li");
+    li.textContent = text.trim();
+    $("extraList").appendChild(li);
+  }
+});
+
+let backupTexts = null;
+$("saveBtn").addEventListener("click", async () => {
+  state = await buildState();
+  backupTexts = JSON.parse(JSON.stringify(state));
+  tampered = false;
+  persist();
+  afterSave("<span class='ok'>Saved to WORLD.</span>");
+  $("resumeBtn").disabled = true;
+  $("packet").innerHTML = "";
+  $("quiz").innerHTML = "";
+  $("verifyMsg").textContent = "Saved. Now try Step 2, or jump to Step 4 and try cheating.";
+});
+
+$("leaveBtn").addEventListener("click", () => {
+  $("stepA").classList.add("gone");
+  $("objective").value = ""; $("decision").value = ""; $("evidence").value = ""; $("task").value = "";
+  $("extraList").innerHTML = "";
+  $("leaveMsg").innerHTML = "<span class='bad'>Agent A is gone. Its memory is empty.</span> Only the notebook (saved in your browser) still has the job.";
+  $("resumeBtn").disabled = false;
+});
+
+$("resumeBtn").addEventListener("click", async () => {
+  if (!state) return;
+  const ok = await verifyChain(state);
+  const decisions = state.entries.filter(e => e.kind === "decision").map(e => e.text);
+  const evidence = state.entries.filter(e => e.kind === "evidence").map(e => e.text);
+  const tasks = state.entries.filter(e => e.kind === "task").map(e => e.text);
+  $("packet").innerHTML = "<div class='packet'><strong>What Agent B rebuilt from WORLD alone:</strong><br>" +
+    "Job: " + escapeHtml(state.objective) + "<br>" +
+    "Decisions already made: " + decisions.map(escapeHtml).join("; ") + "<br>" +
+    "Proof on file: " + evidence.map(escapeHtml).join("; ") + "<br>" +
+    "Still left to do: " + tasks.map(escapeHtml).join("; ") + "<br>" +
+    "Notebook check: " + (ok ? "<span class='ok'>every fingerprint matches</span>" : "<span class='bad'>a fingerprint does not match</span>") + "</div>";
+  $("quiz").innerHTML = ok
+    ? "<span class='ok'>Agent B can keep working right now.</span> It did not need Agent A, the old chat, or any guessing."
+    : "<span class='bad'>Agent B stopped.</span> The notebook was secretly changed, so Agent B refuses to trust it. That is the safe thing to do.";
+});
+
+$("tamperBtn").addEventListener("click", () => {
+  if (!state || tampered) return;
+  const e = state.entries.find(x => x.kind === "decision");
+  e.text = e.text.replace("North", "South");
+  tampered = true;
+  persist();
+  $("verifyMsg").innerHTML = "Someone quietly changed the saved decision. WORLD has not checked yet. Press <strong>Check the notebook</strong>.";
+});
+
+$("restoreBtn").addEventListener("click", async () => {
+  if (!backupTexts) { $("verifyMsg").innerHTML = "No clean copy in this tab. Go to Step 1 and save the job again."; return; }
+  state = JSON.parse(JSON.stringify(backupTexts));
+  tampered = false;
+  persist();
+  $("verifyMsg").innerHTML = "<span class='ok'>Restored.</span> The fingerprints match again.";
+  $("restoreBtn").disabled = true;
+});
+
+$("verifyBtn").addEventListener("click", async () => {
+  if (!state) return;
+  const ok = await verifyChain(state);
+  if (ok) {
+    $("verifyMsg").innerHTML = "<span class='ok'>All fingerprints match.</span> Nobody changed the notebook.";
+  } else {
+    $("verifyMsg").innerHTML = "<span class='bad'>Caught it.</span> One fingerprint does not match, so WORLD knows a page was secretly changed, and it can point at the first page that broke.";
+    $("restoreBtn").disabled = false;
+  }
+});
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+loadPersisted();
+</script>
+</body>
+</html>
