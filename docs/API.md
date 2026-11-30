@@ -1,0 +1,237 @@
+# WORLD API reference (`world` package)
+
+Version 0.1.0, verified against the code 2026-11-30 (Prompt 7).
+Every signature below was read from the shipped code, not typed
+from memory. The legacy `world_sdk` client has its own reference
+in `docs/SDK.md`; the legacy `world_engine` package is documented
+in `ARCHITECTURE_MAP.md` and is not covered here.
+
+Install: `pip install -e .` (core, stdlib only);
+`pip install -e ".[server]"` adds the HTTP API;
+`pip install -e ".[test]"` adds the test tools.
+Start here: `examples/quickstart.py` (primitive),
+`examples/handoff_quickstart.py` (agent handoff).
+
+## Configuration
+
+One named world is one SQLite file. Storage dir resolution, in
+order: `--dir` (CLI) or the `dir=` argument (Python), then
+`$WORLD_DIR`, then `~/.world`. The dir is created if missing. A
+`$WORLD_DIR` that names a file (not a directory) raises
+`ValueError` naming the variable and the path; the CLI reports
+it as a one-line `error:` with exit 1.
+
+## Errors
+
+- `world.core.InvariantViolation(reason, seq=None)`: a proposal
+  was judged and rejected. `seq` is the rejected row's sequence
+  number. The CLI prints `rejected (seq N): <reason>` and exits 1.
+- `world.core.ConflictError`: an `expected_version` guard failed.
+  The CLI prints `conflict: ...` and exits 1; the HTTP API
+  returns 409.
+- `ValueError`: invalid input (bad world name, bad config, a
+  revision-graph violation in `validate_state`, a malformed
+  export). The CLI prints `error: ...` and exits 1.
+- `KeyError`: an unknown version, checkpoint, proposal seq, or a
+  world with no saved handoff state. The CLI prints `error: ...`
+  and exits 1.
+- `OSError` and `sqlite3.Error` at the CLI boundary (missing
+  input file, unwritable output path, unopenable storage) are
+  reported as one-line `error:` messages with exit 1, never as
+  tracebacks.
+- `actor` is self-asserted everywhere: no identity is verified.
+  See `docs/SECURITY.md`.
+
+## Primitive: `world.core.World`
+
+`World(name, *, dir=None, invariants=None) -> None`. The name
+must match `[A-Za-z0-9][A-Za-z0-9_-]*`. Opening creates the
+database when absent; the same call reopens an existing world.
+
+- `World.update(state: dict[str, Any], *, actor: str | None = None, note: str = "", expected_version: int | None = None, idempotency_key: str | None = None) -> int`
+  Replace the document wholesale. Returns the committed seq, or
+  raises `InvariantViolation` (rejected rows are still appended
+  to the log as evidence). A repeated `idempotency_key` returns
+  the original seq without appending. A stale
+  `expected_version` raises `ConflictError`.
+- `World.update_many(states: Iterable[dict[str, Any]], *, actor: str | None = None, note: str = "", expected_version: int | None = None, idempotency_keys: Iterable[str | None] | None = None) -> list[int]`
+  Judge and append a batch inside one transaction; returns the
+  seqs. A key-count mismatch raises `ValueError` before anything
+  is appended.
+- `World.state(*, version: int | None = None, checkpoint: str | None = None) -> dict[str, Any]`
+  Current document, or the committed snapshot at a version or
+  checkpoint. Time travel is committed-only: a REJECTED seq
+  raises `KeyError`. Checkpoint reads verify the pin recorded at
+  creation.
+- `World.read() -> tuple[dict[str, Any], int]`
+  Atomic `(state, version)` pair: the OCC read half, for use
+  with `update(..., expected_version=version)`.
+- `World.checkpoint(name: str) -> int`
+  Pin the current version under a name; returns the pinned seq.
+- `World.resume(name: str, *, actor: str | None = None, note: str | None = None, expected_version: int | None = None, idempotency_key: str | None = None) -> int`
+  Restore a checkpoint's document as a new version. History is
+  append-only; resume never rewrites it.
+- `World.checkpoints() -> list[dict[str, Any]]`
+- `World.history(limit: int | None = None) -> list[dict[str, Any]]`
+  The verdict log, newest first: every COMMITTED and REJECTED
+  row with seq, timestamp, actor, note, status, and hash.
+- `World.proposal(seq: int) -> dict[str, Any]`
+  One proposal row, any status.
+- `World.verify() -> bool`
+  Recompute the whole hash chain (streaming, constant memory in
+  chain length). True only if every link matches.
+- `World.blame(path: str, *, version: int | None = None) -> dict[str, Any] | None`
+  Who last changed a dot-separated field path, and when.
+- `World.version -> int` (property)
+  Sequence number of the latest COMMITTED version, 0 when empty.
+- `World.name -> str`, `World.path -> Path`
+  The world name and the database file path.
+
+Optional layers on the same class: signed tips
+(`sign_tip`, `sign_tip_ed25519`, `verify_tip`,
+`verify_tip_ed25519`, `rotate_ed25519`), Merkle inclusion
+proofs (`merkle_root`, `inclusion_proof`, `verify_inclusion`),
+and per-field encryption with crypto-shredding redaction
+(`encrypt_fields`, `decrypt_fields`, `redact_field`,
+`redact`, `field_keys`, `store_field_keys`,
+`redaction_status`). See `docs/SECURITY.md` for their limits.
+
+## Handoff: `world.handoff`
+
+The agent-facing layer. States are stored under the reserved
+document key `"handoff"`; other document keys are preserved.
+
+Types (all dataclasses with `to_dict` / `from_dict`):
+
+- `AgentState(objective: str, decisions: list[Decision] = [], evidence: list[Evidence] = [], open_questions: list[str] = [], next_actions: list[str] = [], assumptions: list[Assumption] = [], tasks: list[Task] = [])`
+- `Decision(text: str, rationale: str = "", id: str = "", status: str = "accepted", supersedes: str | None = None, evidence_ids: list[str] = [])`
+  Status is one of `("proposed", "accepted", "superseded",
+  "reversed")`.
+- `Evidence(claim: str, source: str = "", id: str = "", kind: str = "")`
+- `Assumption(text: str, id: str = "", confidence: str = "medium", status: str = "active", validated_by: str | None = None)`
+  Confidence is one of `("low", "medium", "high")`; status is
+  one of `("active", "validated", "invalidated", "stale")`.
+- `Task(title: str, id: str = "", status: str = "proposed", owner: str = "", parent_id: str | None = None, depends_on: list[str] = [], serves: list[str] = [])`
+  Status is one of `("proposed", "in_progress", "blocked",
+  "done", "dropped")`. `serves` lists decision or assumption
+  ids the task serves (Prompt 6).
+
+Functions:
+
+- `save_state(world: World | str, state: AgentState, *, actor: str = "agent", note: str = "handoff save", expected_version: int | None = None, idempotency_key: str | None = None) -> int`
+  Validate the revision graph, then save as a judged version.
+  Accepts a world name, so the caller needs no prior handle.
+  Returns the committed seq.
+- `load_state(world: World | str, *, version: int | None = None, checkpoint: str | None = None) -> AgentState`
+  Load the canonical handoff state. Raises `KeyError` when no
+  handoff was ever saved.
+- `validate_state(state: AgentState) -> None`
+  Referential integrity of the revision graph: unique ids,
+  supersession targets exist and have no cycles, a
+  `"superseded"` decision has exactly one successor, every
+  `evidence_ids` / `validated_by` / `parent_id` / `depends_on` /
+  `serves` entry resolves. Raises `ValueError` on the first
+  violation.
+- `project_state(state: AgentState) -> AgentState`
+  Reading view that compacts finished items without ever
+  presenting superseded items as current.
+- `revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]`
+  One decision's history across versions.
+- `continuation_packet(world: World | str, *, version: int | None = None, projected: bool = False) -> dict[str, Any]`
+  The provider-neutral bundle a successor agent consumes,
+  pinned to the committed version it was built from
+  (`state_version` in the packet). Format
+  `"world-continuation/1"`. REJECTED proposals at or before
+  that version are carried in `known_errors`.
+- `packet_from_state(state: AgentState, *, state_version: int, world_name: str = "", rejected: list[dict[str, Any]] | None = None) -> dict[str, Any]`
+  Pure builder for the same packet from an in-memory state.
+- `render_packet_text(packet: dict[str, Any]) -> str`
+  Deterministic plain-text rendering of a packet.
+
+Top-level exports: `world` exports `AgentState`, `Decision`,
+`Evidence`, `Task`, `save_state`, `load_state`,
+`continuation_packet`, `packet_from_state`, and
+`render_packet_text`. `Assumption`, `project_state`,
+`revision_chain`, and `validate_state` are importable only from
+`world.handoff` today; closing that gap is open decision D-8
+(`TECHNICAL_DEBT.md`), which still waits for Rosario's call.
+
+## Provenance: `world.provenance`
+
+Derived views over committed snapshots and the verdict log. No
+schema change, no new storage. `actor` stays self-asserted, so
+introduced-by answers which actor string recorded an entity,
+never which human. `human_approved` is reported as null with
+the reason recorded: no approval marker exists.
+
+- `reconstruct_provenance(world: World | str, *, version: int | None = None) -> dict[str, dict[str, dict[str, Any]]]`
+  Per entity id, first appearance (seq, actor, timestamp, note)
+  and every version where it changed.
+- `explain_decision(world: World | str, decision_id: str, *, version: int | None = None) -> dict[str, Any]`
+- `evidence_for_assumption(world: World | str, assumption_id: str, *, version: int | None = None) -> dict[str, Any]`
+- `state_diff(world: World | str, from_version: int, to_version: int) -> dict[str, Any]`
+  Added, removed, and changed decisions, assumptions, evidence,
+  and tasks between two committed versions.
+- `decisions_for_evidence(world: World | str, evidence_id: str, *, version: int | None = None) -> list[dict[str, Any]]`
+- `decisions_for_source(world: World | str, source: str, *, version: int | None = None) -> list[dict[str, Any]]`
+- `unsupported_conclusions(world: World | str, *, version: int | None = None) -> list[dict[str, Any]]`
+  Live decisions whose support is gone or weakened.
+- `classify_evidence(evidence: Evidence) -> str`
+  Documented heuristic over the free-text `kind` string into
+  `source_fact`, `model_interpretation`, or `unclassified`. It
+  classifies; it does not enforce. A real kind enum is open
+  decision D-8 territory (proposal section 8.4).
+
+## Research pilot: `world.research`
+
+- `new_research_project(*, company: str, objective: str, research_questions: list[str] | None = None, thesis: str, thesis_rationale: str = "", bull_case: str, bear_case: str, valuation: tuple[str, str] | None = None, tasks: list[Task] | None = None) -> AgentState`
+  Thesis starts `proposed`; bull and bear cases are
+  assumptions; valuation evidence carries kind `"valuation"`
+  with an artifact reference as source.
+- `affected_by_evidence(state: AgentState, evidence_id: str) -> dict[str, list[Any]]`
+  Decisions, assumptions, and tasks new evidence affects.
+  Raises `KeyError` on an unknown evidence id.
+- `thesis_challenge_report(state: AgentState) -> dict[str, Any]`
+- `approve_decision(state: AgentState, decision_id: str) -> AgentState`
+  Pure: `proposed` to `accepted`, else `ValueError`; input
+  unmutated. Approval is recorded with actor
+  `"human-reviewer"`, a convention, not verified identity.
+
+## Invariants: `world.invariants`
+
+Callables `(old_state, new_state)` judging a transition.
+Builders: `no_negative(*paths)`, `require_keys(*paths)`,
+`monotonic(*paths, strict=False)`, `type_stable(*paths)`,
+`immutable_fields(*paths)`, `finite_numbers(*paths)`,
+`respect_locks(lock_key="_locks")`, `all_of(*invs)`.
+Paths are dot-separated field paths. Combine with
+`World(..., invariants=[...])`.
+
+## CLI: `world`
+
+Global flags: `--dir` (storage dir), `--version` (prints
+`world 0.1.0`). Commands: `list`, `init`, `update`,
+`update-many`, `state`, `read`, `checkpoint`, `resume`,
+`history`, `proposal`, `checkpoints`, `verify`, `diff`,
+`blame`, `export`, `import`, `import-transcript`, `serve`.
+`list` prints the world names in the storage dir as JSON,
+skipping `.db` files that are not WORLD databases. `update`,
+`update-many`, `import`, and `import-transcript` read JSON or
+JSONL from a file, or `-` for stdin. `world --help` and
+`world <command> --help` print usage. Exit codes: 0 success,
+1 clean error, 2 missing server extra, 130 keyboard
+interrupt. `world serve` needs `".[server]"`; without an API
+key, writes fail closed unless `--allow-unauthenticated` is
+passed (local development only).
+
+## HTTP API: `world.server.create_app`
+
+`create_app(name: str, *, dir: str | None = None, invariants: list[Invariant] | tuple[Invariant, ...] = (), api_key: str | None = None, write_limit_per_min: int = 60, trust_forwarded_for: bool = False, allow_unauthenticated_writes: bool = False, actor: str | None = None) -> FastAPI`
+
+Routes: `GET /health`, `GET /v1/state`, `POST /v1/update`,
+`POST /v1/checkpoint`, `POST /v1/resume`, `GET /v1/history`,
+`GET /v1/proposals/{seq}`, `GET /v1/checkpoints`,
+`GET /v1/verify`. Stale `expected_version` returns 409;
+mistyped fields return 400; unauthenticated writes return 401
+unless explicitly allowed. Run with
+`world serve <name> [--host 127.0.0.1] [--port 8000]`.
