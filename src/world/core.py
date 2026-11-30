@@ -240,7 +240,16 @@ class World:
         if dir is None:
             dir = os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))
         base = Path(dir).expanduser()
-        base.mkdir(parents=True, exist_ok=True)
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            # Prompt 7: a storage dir that cannot be created (for
+            # example $WORLD_DIR naming a file) is a config error
+            # naming the dir, not a raw OSError for the caller to
+            # decode.
+            raise ValueError(
+                f"cannot use storage dir {base}: {e} (check $WORLD_DIR or --dir)"
+            ) from e
         self._path = base / f"{name}.db"
         self._invariants = tuple(invariants or ())
         with closing(self._connect()) as cx:

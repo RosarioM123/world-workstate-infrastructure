@@ -719,3 +719,112 @@ def test_main_keyboard_interrupt_returns_130(store, monkeypatch):
 
     monkeypatch.setattr("world.cli.cmd_init", boom)
     assert main(["--dir", store, "init", "d"]) == 130
+
+
+def test_cli_update_missing_file_is_clean_error(store, capsys):
+    # Prompt 7: a mistyped --file path is a clean `error:` (exit 1),
+    # not a FileNotFoundError traceback.
+    assert cli(store, "update", "d", "--file", "no-such-file.json") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "no-such-file.json" in captured.err
+
+
+def test_cli_update_many_missing_file_is_clean_error(store, capsys):
+    # Prompt 7: same for update-many (JSONL input).
+    assert cli(store, "update-many", "d", "--file", "no-such-file.jsonl") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "no-such-file.jsonl" in captured.err
+
+
+def test_cli_import_missing_file_is_clean_error(store, capsys):
+    # Prompt 7: same for import (export JSONL input).
+    assert cli(store, "import", "d", "--file", "no-such-file.jsonl") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "no-such-file.jsonl" in captured.err
+
+
+def test_cli_import_transcript_missing_file_is_clean_error(store, capsys):
+    # Prompt 7: same for import-transcript.
+    assert cli(store, "import-transcript", "d", "--file", "no-such.txt") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "no-such.txt" in captured.err
+
+
+def test_cli_update_directory_as_file_is_clean_error(store, tmp_path, capsys):
+    # Prompt 7: a directory passed as --file is an OSError, reported
+    # cleanly like a missing file.
+    assert cli(store, "update", "d", "--file", str(tmp_path)) == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+
+
+def test_cli_world_dir_pointing_at_file_is_clean_error(tmp_path, capsys, monkeypatch):
+    # Prompt 7: WORLD_DIR naming a file (not a directory) is a config
+    # error naming WORLD_DIR, not a FileExistsError traceback.
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    monkeypatch.setenv("WORLD_DIR", str(blocker))
+    assert main(["init", "d"]) == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "WORLD_DIR" in captured.err
+    assert str(blocker) in captured.err
+
+
+def test_cli_serve_bad_invariants_module_is_clean_error(store, capsys, monkeypatch):
+    # Prompt 7: --invariants naming a module that cannot be imported
+    # is a clean error naming the module, not a ModuleNotFoundError
+    # traceback.
+    _fake_uvicorn(monkeypatch)
+    assert cli(store, "serve", "d", "--invariants", "nosuchmodule_xyz:foo") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "nosuchmodule_xyz" in captured.err
+
+
+def test_cli_serve_bad_invariants_attribute_is_clean_error(store, capsys, monkeypatch):
+    # Prompt 7: --invariants naming a missing attribute is a clean
+    # error naming the attribute, not an AttributeError traceback.
+    _fake_uvicorn(monkeypatch)
+    assert cli(store, "serve", "d", "--invariants", "json:nosuchattr_xyz") == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "error:" in captured.err
+    assert "nosuchattr_xyz" in captured.err
+
+
+def test_cli_version_flag(capsys):
+    # Prompt 7: `world --version` reports the package version.
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert "0.1.0" in capsys.readouterr().out
+
+
+def test_cli_list_worlds(store, tmp_path, capsys):
+    # Prompt 7: `world list` prints the worlds in the storage dir as
+    # JSON, sorted, and skips stray .db files that are not WORLD
+    # databases (for example the SDK sidecars).
+    _update(store, "alpha", {"a": 1})
+    _update(store, "beta", {"b": 2})
+    stray = tmp_path / "world_client.db"
+    stray.write_bytes(b"not a world database")
+    assert cli(store, "list") == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == ["alpha", "beta"]
+
+
+def test_cli_list_empty_dir(store, capsys):
+    # Prompt 7: `world list` on an empty storage dir prints [].
+    assert cli(store, "list") == 0
+    assert json.loads(capsys.readouterr().out) == []

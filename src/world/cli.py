@@ -6,12 +6,64 @@ import argparse
 import importlib
 import json
 import os
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from . import fieldcrypto as _fieldcrypto
-from .core import ConflictError, Invariant, InvariantViolation, World
+from .core import (
+    _DEFAULT_DIRNAME,
+    _DIR_ENV_VAR,
+    ConflictError,
+    Invariant,
+    InvariantViolation,
+    World,
+)
+
+
+def _storage_dir(args: argparse.Namespace) -> Path:
+    """Resolve the storage dir the way :class:`World` does.
+
+    Raises ValueError (reported cleanly by :func:`main`) when the
+    resolved path exists but is not a directory, naming the config
+    source, instead of letting a later file operation traceback.
+    """
+    if args.dir is not None:
+        raw, source = args.dir, "--dir"
+    else:
+        raw = os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))
+        source = f"${_DIR_ENV_VAR}"
+    base = Path(raw).expanduser()
+    if base.exists() and not base.is_dir():
+        raise ValueError(f"storage dir {base} is not a directory (check {source})")
+    return base
+
+
+def _is_world_db(path: Path) -> bool:
+    """True when ``path`` is a WORLD primitive database.
+
+    A storage dir can hold other ``.db`` files (for example the SDK
+    sidecars); only a file with the primitive's ``versions`` table
+    counts as a world. Unreadable files are skipped, never fatal.
+    """
+    try:
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as cx:
+            row = cx.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'"
+            ).fetchone()
+            return row is not None
+    except sqlite3.Error:
+        return False
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    base = _storage_dir(args)
+    names = [p.stem for p in sorted(base.glob("*.db")) if _is_world_db(p)]
+    print(json.dumps(names))
+    return 0
 
 
 def _world(
@@ -412,8 +464,18 @@ def _load_invariants(spec: str) -> list[Invariant]:
     mod_name, _, attr = spec.partition(":")
     if not attr:
         raise ValueError("use --invariants module:attribute")
-    mod = importlib.import_module(mod_name)
-    invs = getattr(mod, attr)
+    try:
+        mod = importlib.import_module(mod_name)
+    except ImportError as e:
+        # Prompt 7: an unimportable module is a config error naming
+        # the module, not a ModuleNotFoundError traceback.
+        raise ValueError(f"cannot import invariants module {mod_name!r}: {e}") from e
+    try:
+        invs = getattr(mod, attr)
+    except AttributeError:
+        raise ValueError(
+            f"invariants module {mod_name!r} has no attribute {attr!r}"
+        ) from None
     return list(invs)
 
 
@@ -445,11 +507,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="world", description="WORLD work-state primitive")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "--dir", default=None, help="storage dir (default $WORLD_DIR or ~/.world)"
     )
 
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("list", help="list worlds in the storage dir as JSON")
+    s.set_defaults(func=cmd_list)
 
     s = sub.add_parser("init", help="create (or open) a world")
     s.add_argument("name")
@@ -591,6 +657,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (ValueError, TypeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        # Prompt 7: input/output failures (missing --file, unwritable
+        # export path, unopenable storage) are recoverable user
+        # errors: one line naming the file, not a traceback.
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except sqlite3.Error as e:
+        # Prompt 7: a storage file that cannot be opened as a
+        # database (for example a directory named <world>.db) is
+        # reported the same way.
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
