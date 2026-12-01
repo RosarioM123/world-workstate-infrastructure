@@ -1801,3 +1801,62 @@ from `world` or keep the documented split). Prompt 8
 proposed-only items still wait for Rosario's review. The real
 two-model run from Prompt 4 still needs credentials. Open
 decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).
+
+## Day 20 - 2026-12-01 (Prompt 8, Phase 5, first slice)
+
+**Problem:** Prompt 8 security and reliability. The chain
+guarantees and the fail-closed write gate are built, but the
+HTTP abuse surface had verified gaps, probed live before any
+change: a 2 MB write body committed; a 120 KB body nested
+20,000 levels deep 500d the route; `GET /v1/history?limit=-5`
+returned the full log; read routes were unrate-limited (70
+rapid `/v1/verify` calls, zero 429s); 401s and 429s were not
+logged. Verified not gaps: world-name traversal rejected,
+cross-project read impossible by construction, unknown routes
+404, wrong methods 405.
+
+**Changes:** `src/world/server.py` (body cap 1 MiB with 413,
+deep-nesting 400 at parse and at canonicalization, read rate
+budget 300/min/IP separate from writes with `/health` exempt,
+negative history limit 400, WARNING log on every 401/429 with
+client IP and path, response shapes unchanged);
+`src/world/cli.py` (`world serve --read-rate-limit`,
+`--max-body-bytes`); `tests/test_world_server_abuse.py` (new,
+21 tests: the five agent attacks with verdicts plus the
+abuse-surface tests and a CLI forwarding test);
+`docs/SECURITY.md` (Prompt 8 section: abuse surface, five
+attack verdicts, dependency audit, still-open items);
+`docs/API.md` (new params and error codes); README counts 585
+to 606 (5 places); CHANGELOG Prompt 8 entry; STATUS.md header
+date 2026-12-01, counts to 606, Prompt 8 note.
+
+**Verification:** baseline 585 passed before changes; final
+full suite 606 passed, 0 failed, 1 warning. Targeted abuse
+tests 21 passed (8 failed test-first, as intended, before
+the implementation). Dependency audit with pip-audit 2.10.1
+in a scratch venv: no known vulnerabilities in the pinned
+deps. Ruff check and format clean on changed code; mypy clean
+on `src/world`. No em dashes in new or changed lines.
+
+**Correction during the run:** the first annotation for the
+dict-returning read routes (`dict[str, Any] | JSONResponse`)
+was rejected by FastAPI at app creation (a Response subclass
+is not a valid Pydantic field type), which failed every test
+in the new file at setup. The routes are annotated `-> Any`
+instead; the denial still returns a real JSONResponse, which
+FastAPI passes through untouched.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after
+the push, per the Day 15 convention)
+- feat: HTTP abuse-surface hardening and agent-attack verdicts (Prompt 8)
+- docs: Day 20 mission log, changelog, status, counts to 606
+
+**What remains:** Prompt 8 continues. Per-actor RBAC (ADR
+0006), requiring auth on read routes, and whole-world
+deletion semantics are Rosario's decisions, not implemented.
+The CLI `update` path has no body-size or depth guard (the
+server boundary is guarded, the local CLI is not). pip-audit
+in CI is an open follow-up. Prompt 3's proposed-only items
+still wait for Rosario's review. The real two-model run from
+Prompt 4 still needs credentials. Open decisions unchanged
+(H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).

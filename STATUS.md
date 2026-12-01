@@ -4,14 +4,14 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-11-30** (Mission Day 19, Prompt 7). **Version:** 0.1.0.
+**Updated 2026-12-01** (Mission Day 20, Prompt 8). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 585 passing, 0 failing (full suite run locally
-2026-11-30, Python 3.12.3, on the Prompt 7 branch tree; the
-Prompt 7 pass added 13 tests: 11 CLI clean-error / list /
-version tests and 2 example subprocess tests).
+**Tests:** 606 passing, 0 failing (full suite run locally
+2026-12-01, Python 3.12.3, on the Prompt 8 branch tree; the
+Prompt 8 pass added 21 tests: HTTP abuse-surface and agent-attack
+tests).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
@@ -86,6 +86,20 @@ Core dependency-free (stdlib only).
   shipped code path (R1, R2, C1, n=3 per cell). Preservation at
   or near the #003 structured level; no revision regression
   from projection. PRELIMINARY.
+- **Prompt 8 security and reliability, first slice (2026-12-01):**
+  the HTTP abuse surface is hardened and the five Prompt 8 agent
+  attacks have verdicts. Write bodies are capped at 1 MiB (413 over
+  it); a deeply nested body is a 400, not a 500; a negative history
+  limit is a 400; read routes have their own per-IP rate budget
+  (300/min, `/health` exempt); every 401 and 429 is logged with the
+  client IP and path. Attack verdicts, all tested: a cross-project
+  read is impossible by construction (one world per server process);
+  world-name traversal is rejected; an update cannot delete or
+  overwrite evidence (history and `verify()` survive); no delete
+  route exists; a forged actor is recorded as claimed unless the
+  server overrides the actor (the self-asserted-actor limit,
+  ADR 0006 still open). Dependency audit 2026-12-01 (pip-audit
+  2.10.1): no known vulnerabilities in the pinned deps.
 - **Prompt 7 developer experience (2026-11-30):** missing input
   files, a `$WORLD_DIR` naming a file, and bad `--invariants`
   specs are now one-line CLI errors instead of tracebacks;
@@ -169,6 +183,10 @@ Core dependency-free (stdlib only).
   the rule set that judged a historical version. Persisted
   registry is designed, not built.
 - **No per-actor identity:** `actor` is self-asserted; no RBAC.
+  Prompt 8 (2026-12-01) tested the five agent attacks and hardened
+  the abuse surface, but per-actor authorization (ADR 0006),
+  requiring auth on read routes, and whole-world deletion semantics
+  are still Rosario's decisions, not implemented.
 - **External validation: pending.** The protocol is written
   (`experiments/prompt6/VALIDATION_PROTOCOL.md`); zero external
   reviewers have completed it.

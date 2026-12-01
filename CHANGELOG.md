@@ -7,6 +7,31 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 8 security and reliability, first slice (2026-12-01,
+  Mission Day 20). HTTP abuse-surface hardening in
+  `src/world/server.py`: write bodies are capped at 1 MiB
+  (`create_app(max_body_bytes=...)`, `world serve
+  --max-body-bytes`, 413 `payload_too_large` over the cap);
+  read routes have their own per-IP rate budget
+  (`read_limit_per_min`, default 300/min, separate from the
+  write budget; `world serve --read-rate-limit`; `/health`
+  stays unlimited as a liveness probe); every 401 and 429 is
+  logged with the client IP and route path, because the verdict
+  log records proposals only and denials otherwise leave no
+  trace. The five Prompt 8 agent attacks have tested verdicts
+  in `tests/test_world_server_abuse.py` (21 tests): a
+  cross-project read is impossible by construction (one world
+  per server process); world-name traversal is rejected by the
+  existing name check; an update cannot delete or overwrite
+  evidence (history and `verify()` survive); no delete route
+  exists (DELETE on a read route is 405); a forged actor is
+  recorded as claimed unless the server overrides the actor,
+  which pins the self-asserted-actor limit (ADR 0006 still
+  open) instead of hiding it. Dependency audit 2026-12-01 with
+  pip-audit 2.10.1: no known vulnerabilities in the pinned
+  dependencies (fastapi 0.141.1, uvicorn 0.53.0, pytest 9.1.1,
+  pytest-cov 7.1.0, hypothesis 6.168.0, httpx 0.28.1,
+  setuptools 84.2.1).
 - Prompt 7 developer experience (2026-11-30, Mission Day 19).
   CLI recoverable errors: a missing or unreadable input file, an
   unwritable export path, or an unopenable storage file now exits
@@ -248,7 +273,16 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
-- `tools/staleness.py` no longer reports a false "changed" verdict in
+- A deeply nested JSON body no longer 500s the HTTP server
+  (Mission Day 20, Prompt 8): a 120 KB body nested 20,000 levels
+  deep returned 500 from an uncaught `RecursionError`. The body
+  parser now returns 400 `bad_request` for a body nested too
+  deeply, and `POST /v1/update` returns 400 when canonicalization
+  hits the same limit; nothing is committed in either case.
+- `GET /v1/history?limit=-5` no longer returns the full history
+  (Mission Day 20, Prompt 8): SQLite treats a negative LIMIT as
+  unlimited, and the route never validated the parameter. A
+  negative limit is now 400 `bad_request`.
   a shallow clone (2026-11-26, CI fix): `changed_since` treated the
   truncated history of the default CI checkout (actions/checkout,
   depth 1) as real history, so the boundary commit appeared to touch
