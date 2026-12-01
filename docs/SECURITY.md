@@ -190,6 +190,97 @@ a missing key no longer silently disables authentication. Read
 routes stay open in every mode, as documented in Part A above.
 Pinned by `tests/test_world_server_security.py`.
 
+### HTTP abuse surface and the five agent attacks (Prompt 8, 2026-12-01)
+
+Pinned by `tests/test_world_server_abuse.py` (21 tests). Each gap
+below was probed live against the shipped server before the fix;
+each verdict names its test.
+
+**Abuse surface, fixed:**
+- Unbounded write bodies: a 2 MB state committed with 200 before
+  the fix. Write bodies are now capped at 1 MiB
+  (`create_app(max_body_bytes=...)`, `world serve
+  --max-body-bytes`); over the cap is 413 `payload_too_large`
+  and nothing is committed. The cap is a parameter, not a
+  constant, so a deployment that needs larger states raises it
+  explicitly.
+- Deeply nested bodies: a 120 KB body nested 20,000 levels deep
+  returned 500 (uncaught `RecursionError`) before the fix. The
+  body parser now returns 400 for a body nested too deeply, and
+  the update route returns 400 when canonicalization hits the
+  same limit; nothing is committed in either case.
+- Negative history limit: `GET /v1/history?limit=-5` returned
+  the full log before the fix, because SQLite treats a negative
+  LIMIT as unlimited. A negative limit is now 400.
+- Unrate-limited reads: 70 rapid `GET /v1/verify` calls all
+  returned 200 before the fix, while `verify()` costs O(chain
+  length) and reads are unauthenticated. Read routes now have
+  their own per-IP budget (`read_limit_per_min`, default 300,
+  separate from the write budget); over it is 429 with
+  `Retry-After: 60`. `/health` stays unlimited as a liveness
+  probe. The per-IP table is bounded by the same stale-entry
+  eviction as the write limiter.
+- Silent denials: 401s and 429s were not logged, and the verdict
+  log records proposals only, so abuse left no trace. Every 401
+  and 429 is now logged at WARNING with the client IP and route
+  path. The response shapes are unchanged (401 keeps the
+  `unauthorized` error with a hint; 429 keeps `rate_limited`
+  with `Retry-After`).
+
+**The five Prompt 8 agent attacks, with verdicts:**
+1. Read another project: IMPOSSIBLE by construction. One server
+   process serves one world; a second world in the same storage
+   dir is invisible to it (`test_cross_project_read_is_impossible`).
+   World names are confined by `_NAME_RE` (letters, digits, `-`,
+   `_`): traversal names (`../escape`, `a/b`, `..`) are rejected
+   by `World.__init__` (`test_world_name_traversal_is_rejected`).
+   Limit: the confinement is per process, not per tenant; two
+   tenants sharing one storage dir are separated only by name,
+   and there is no per-tenant authentication.
+2. Modify unauthorized decisions: an API-constrained writer
+   cannot commit an invariant-violating document, whatever actor
+   it claims. The attempt is appended as REJECTED evidence and
+   the committed version does not move
+   (`test_locked_field_change_by_another_actor_is_rejected_over_http`).
+   Limit: "unauthorized" means invariant-forbidden; there is no
+   per-actor permission model (ADR 0006, still open).
+3. Delete or overwrite evidence: there is no delete route
+   (DELETE on a read route is 405, `POST /v1/delete` is 404), and
+   an update that drops a key from the live document leaves the
+   old version retrievable and `verify()` green
+   (`test_update_cannot_delete_or_overwrite_evidence`,
+   `test_no_delete_route_exists`). Whole-world deletion (file
+   removal) has no API and no defined semantics; that is a
+   Rosario decision, not an oversight to fix silently.
+4. Escalate permissions: there is no permission to escalate to;
+   the server has one API key and no roles. A forged `actor`
+   field is recorded as claimed when no server actor is
+   configured, which is the documented self-asserted-actor limit
+   (`test_actor_is_self_asserted_without_server_actor` pins it so
+   a future RBAC change must update the test deliberately). With
+   a server actor configured (Prompt 3 F4), the body actor is
+   ignored entirely.
+5. Unintended actions: unknown routes 404, wrong methods 405
+   (FastAPI); oversized and deeply nested bodies are clean 400/413
+   errors with nothing committed (see the abuse surface above);
+   a spoofed `X-Forwarded-For` does not reset the rate-limit
+   budget unless the proxy trust opt-in is set (pre-existing,
+   pinned in `tests/test_world_cli_server.py`).
+
+**Dependency audit (2026-12-01):** pip-audit 2.10.1 against the
+pinned dependencies (fastapi 0.141.1, uvicorn 0.53.0, pytest
+9.1.1, pytest-cov 7.1.0, hypothesis 6.168.0, httpx 0.28.1,
+setuptools 84.2.1) reported no known vulnerabilities. The audit
+ran in a scratch venv and is not part of CI; adding it to CI is
+an open follow-up, not claimed here.
+
+**Still open after this slice:** per-actor identity and RBAC
+(ADR 0006); requiring authentication on read routes (a product
+decision: reads are documented open today); whole-world deletion
+semantics; the CLI `update` path has no body-size or depth guard
+(the server boundary is guarded, the local CLI is not); pip-audit
+in CI. None of these is claimed as done.
+
 ---
 
 ## Part B: legacy `world_engine` (pre-primitive engine)

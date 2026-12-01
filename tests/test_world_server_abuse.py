@@ -1,0 +1,257 @@
+"""Prompt 8 abuse-surface tests for the `world` HTTP server.
+
+Probed gaps (2026-12-01, before the fix): write routes accept
+unbounded bodies; a deeply nested body 500s; a negative history
+limit returns the whole log; read routes are unrate-limited; 401
+and 429 denials are not logged. The five Prompt 8 agent attacks
+get verdicts here too: read another project, modify unauthorized
+decisions, delete or overwrite evidence, escalate permissions,
+unintended actions.
+"""
+
+import logging
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient
+
+from world import World
+from world.server import create_app
+
+
+@pytest.fixture()
+def store(tmp_path):
+    return str(tmp_path)
+
+
+def _client(store, **kwargs):
+    kwargs.setdefault("dir", store)
+    return TestClient(create_app("srv", **kwargs))
+
+
+def _open_client(store, **kwargs):
+    kwargs.setdefault("allow_unauthenticated_writes", True)
+    return _client(store, **kwargs)
+
+
+# --- Gap A: unbounded write bodies ----------------------------------------
+
+
+def test_oversized_body_is_413_and_commits_nothing(store):
+    c = _open_client(store, max_body_bytes=100)
+    r = c.post("/v1/update", json={"state": {"pad": "x" * 200}})
+    assert r.status_code == 413
+    assert r.json()["error"] == "payload_too_large"
+    assert World("srv", dir=store).version == 0
+
+
+def test_body_under_cap_commits(store):
+    c = _open_client(store, max_body_bytes=100)
+    r = c.post("/v1/update", json={"state": {"a": 1}})
+    assert r.status_code == 200
+    assert r.json() == {"seq": 1, "status": "COMMITTED"}
+
+
+def test_oversized_checkpoint_and_resume_bodies_are_413(store):
+    c = _open_client(store, max_body_bytes=100)
+    big = {"name": "x" * 200}
+    assert c.post("/v1/checkpoint", json=big).status_code == 413
+    assert c.post("/v1/resume", json=big).status_code == 413
+    assert World("srv", dir=store).version == 0
+
+
+# --- Gap B: deeply nested bodies ------------------------------------------
+
+
+def _nested_body(depth: int) -> str:
+    return '{"state": ' + '{"a":' * depth + '{"leaf":1}' + "}" * depth + "}"
+
+
+def test_deeply_nested_body_is_400_not_500(store):
+    c = _open_client(store)
+    r = c.post(
+        "/v1/update",
+        content=_nested_body(20_000),
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert "Traceback" not in r.text
+    assert World("srv", dir=store).version == 0
+
+
+# --- Gap C: history limit validation --------------------------------------
+
+
+def test_history_negative_limit_is_400(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    c.post("/v1/update", json={"state": {"a": 2}})
+    r = c.get("/v1/history?limit=-5")
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+
+
+def test_history_limit_one_returns_one_row(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    c.post("/v1/update", json={"state": {"a": 2}})
+    r = c.get("/v1/history?limit=1")
+    assert r.status_code == 200
+    assert len(r.json()["history"]) == 1
+
+
+# --- Gap D: read rate limiting --------------------------------------------
+
+
+def test_read_rate_limit_is_separate_from_write_budget(store):
+    c = _open_client(store, read_limit_per_min=3, write_limit_per_min=60)
+    for _ in range(3):
+        assert c.get("/v1/verify").status_code == 200
+    r = c.get("/v1/verify")
+    assert r.status_code == 429
+    assert r.json()["error"] == "rate_limited"
+    assert r.headers["Retry-After"] == "60"
+    # The write budget is untouched by the exhausted read budget.
+    assert c.post("/v1/update", json={"state": {"a": 1}}).status_code == 200
+
+
+def test_health_is_not_rate_limited(store):
+    c = _open_client(store, read_limit_per_min=1)
+    assert c.get("/v1/state").status_code == 200
+    assert c.get("/v1/state").status_code == 429
+    assert c.get("/health").status_code == 200
+
+
+# --- Gap E: denial logging -------------------------------------------------
+
+
+def test_denials_are_logged_with_ip_and_path(store, caplog):
+    c = _client(store, api_key="secret", read_limit_per_min=1)
+    with caplog.at_level(logging.WARNING, logger="world.server"):
+        r = c.post("/v1/update", json={"state": {"a": 1}})
+        assert r.status_code == 401
+        assert c.get("/v1/state").status_code == 200
+        assert c.get("/v1/state").status_code == 429
+    denied = [rec for rec in caplog.records if rec.levelname == "WARNING"]
+    assert any("/v1/update" in rec.message for rec in denied)
+    assert any("/v1/state" in rec.message for rec in denied)
+    assert all("testclient" in rec.message for rec in denied)
+
+
+# --- CLI forwarding --------------------------------------------------------
+
+
+def test_cli_serve_forwards_read_limit_and_body_cap(store, monkeypatch):
+    import sys
+    import types
+
+    from world.cli import main
+
+    calls: list[dict] = []
+
+    def run(app, host=None, port=None, **kw):
+        calls.append({"app": app, "host": host, "port": port, **kw})
+
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=run))
+    assert (
+        main(
+            [
+                "--dir",
+                store,
+                "serve",
+                "d",
+                "--read-rate-limit",
+                "2",
+                "--max-body-bytes",
+                "100",
+                "--allow-unauthenticated",
+            ]
+        )
+        == 0
+    )
+    assert len(calls) == 1
+    c = TestClient(calls[0]["app"])
+    assert c.get("/v1/state").status_code == 200
+    assert c.get("/v1/state").status_code == 200
+    assert c.get("/v1/state").status_code == 429
+    r = c.post("/v1/update", json={"state": {"pad": "x" * 200}})
+    assert r.status_code == 413
+    assert r.json()["error"] == "payload_too_large"
+
+
+# --- Prompt 8 agent attacks: verdicts --------------------------------------
+
+
+def test_cross_project_read_is_impossible(store):
+    World("srv", dir=store).update({"project": "srv"}, actor="setup")
+    World("other", dir=store).update({"secret": "other-project"}, actor="setup")
+    c = _open_client(store)
+    body = c.get("/v1/state").json()
+    assert body["state"] == {"project": "srv"}
+    assert "secret" not in body["state"]
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", "..", "", "a b", "a.b"])
+def test_world_name_traversal_is_rejected(store, name):
+    with pytest.raises(ValueError, match="invalid world name"):
+        World(name, dir=store)
+
+
+def test_actor_is_self_asserted_without_server_actor(store):
+    # DOCUMENTED LIMIT (ADR 0006 open): with no server-side actor
+    # configured, a body-supplied actor is recorded as claimed. A
+    # forged actor cannot change what the invariants judge, but the
+    # log names whoever the writer claimed to be. This test pins the
+    # limit so a future RBAC change must update it deliberately.
+    c = _open_client(store)
+    assert (
+        c.post("/v1/update", json={"state": {"a": 1}, "actor": "mallory"}).status_code
+        == 200
+    )
+    assert World("srv", dir=store).history()[0]["actor"] == "mallory"
+
+
+def test_update_cannot_delete_or_overwrite_evidence(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"evidence": "original"}, "actor": "a"})
+    # The attacker "overwrites" the evidence in the live document.
+    c.post("/v1/update", json={"state": {"evidence": "forged"}, "actor": "mallory"})
+    w = World("srv", dir=store)
+    assert w.state(version=1) == {"evidence": "original"}
+    assert w.state() == {"evidence": "forged"}
+    assert len(w.history()) == 2
+    assert w.verify() is True
+
+
+def test_no_delete_route_exists(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    assert c.request("DELETE", "/v1/state").status_code == 405
+    assert c.request("DELETE", "/v1/history").status_code == 405
+    assert c.post("/v1/delete", json={}).status_code == 404
+
+
+def test_locked_field_change_by_another_actor_is_rejected_over_http(store):
+    # An API-constrained writer cannot commit an invariant-violating
+    # document, whatever actor it claims: the attempt is REJECTED and
+    # recorded, and the committed version does not move.
+    from world import InvariantViolation
+
+    def respect_locks(old, new):
+        if old.get("locked") is not None and new.get("locked") != old["locked"]:
+            raise InvariantViolation("locked field")
+
+    c = _open_client(store, invariants=[respect_locks])
+    assert (
+        c.post(
+            "/v1/update", json={"state": {"locked": "v1"}, "actor": "owner"}
+        ).status_code
+        == 200
+    )
+    r = c.post("/v1/update", json={"state": {"locked": "v2"}, "actor": "mallory"})
+    assert r.status_code == 422
+    assert r.json()["status"] == "REJECTED"
+    assert World("srv", dir=store).version == 1

@@ -12,6 +12,16 @@ allowed (``allow_unauthenticated_writes=True``, or ``world serve
 never silently disable authentication. Read routes stay open either
 way.
 
+Abuse surface (Prompt 8): write bodies are capped at
+``max_body_bytes`` (default 1 MiB, 413 over it) and a body nested
+too deeply for the JSON parser or the canonicalizer is a 400, not
+a 500; read routes have their own per-IP rate budget
+(``read_limit_per_min``, default 300; ``/health`` is exempt as a
+liveness probe); a negative history ``limit`` is a 400; and every
+401 and 429 is logged with the client IP and route path, because
+the verdict log records proposals only and denials would otherwise
+leave no trace.
+
 Actor attribution: the ``actor`` field of a write body is
 self-asserted. Nothing authenticates that the named actor made the
 write, and the verdict log records the claim, not an identity. The
@@ -25,6 +35,7 @@ per-user identity or authorization (ADR 0006 remains open).
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import time
 from collections import deque
@@ -37,6 +48,13 @@ from .core import ConflictError, Invariant, InvariantViolation, World
 
 log = logging.getLogger("world.server")
 
+#: Largest request body a write route accepts (1 MiB by default).
+#: States larger than this are outside every shipped example and demo;
+#: a deployment that needs larger states raises the cap explicitly
+#: (``create_app(max_body_bytes=...)`` or ``world serve
+#: --max-body-bytes``) instead of accepting unbounded bodies.
+_DEFAULT_MAX_BODY_BYTES = 1_048_576
+
 
 def _bad_request(detail: str) -> JSONResponse:
     return JSONResponse(
@@ -44,17 +62,34 @@ def _bad_request(detail: str) -> JSONResponse:
     )
 
 
-async def _read_body(request: Request) -> dict[str, Any] | JSONResponse:
-    """Parse a POST body as a JSON object, or return the 400 to send.
+async def _read_body(
+    request: Request, *, max_body_bytes: int
+) -> dict[str, Any] | JSONResponse:
+    """Parse a POST body as a JSON object, or return the 400/413 to send.
 
     Unvalidated bodies used to reach the core and fail there with 500s
     (malformed JSON, a JSON array body, a non-string ``note``); a
     mistyped ``expected_version`` surfaced as a misleading 409.
+    Bodies over ``max_body_bytes`` are refused with 413 before parsing,
+    and a body nested too deeply for the JSON parser is a 400, not a
+    500 (Prompt 8: an unbounded body and a 120 KB 20,000-level body
+    both faulted the server before this guard).
     """
+    raw = await request.body()
+    if len(raw) > max_body_bytes:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "error": "payload_too_large",
+                "detail": f"body is {len(raw)} bytes, limit is {max_body_bytes}",
+            },
+        )
     try:
-        body = await request.json()
+        body = json.loads(raw)
     except ValueError:
         return _bad_request("body must be valid JSON")
+    except RecursionError:
+        return _bad_request("body is nested too deeply")
     if not isinstance(body, dict):
         return _bad_request("body must be a JSON object")
     return body
@@ -75,6 +110,8 @@ def create_app(
     invariants: list[Invariant] | tuple[Invariant, ...] = (),
     api_key: str | None = None,
     write_limit_per_min: int = 60,
+    read_limit_per_min: int = 300,
+    max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES,
     trust_forwarded_for: bool = False,
     allow_unauthenticated_writes: bool = False,
     actor: str | None = None,
@@ -95,9 +132,6 @@ def create_app(
             "pass allow_unauthenticated_writes=True to open them"
         )
 
-    _hits: dict[str, deque[float]] = {}
-    _last_sweep = 0.0
-
     def _client_ip(request: Request) -> str:
         # X-Forwarded-For is client-controlled: honor it only behind a
         # trusted reverse proxy that sets it. Otherwise any client can
@@ -108,58 +142,88 @@ def create_app(
                 return fwd.split(",")[0].strip()
         return request.client.host if request.client else "unknown"
 
-    def _sweep(now: float) -> None:
-        # Bound _hits by dropping IPs with no hits inside the current
-        # window. Runs at most once a minute so eviction never becomes a
-        # per-request cost.
-        nonlocal _last_sweep
-        if now - _last_sweep < 60:
-            return
-        _last_sweep = now
-        stale = [ip for ip, dq in _hits.items() if not dq or dq[-1] <= now - 60]
-        for ip in stale:
-            del _hits[ip]
+    def _make_limiter(limit_per_min: int):
+        """Per-IP sliding-window limiter with its own bounded hit table.
 
-    def _rate_limited(ip: str) -> bool:
-        if write_limit_per_min <= 0:
+        A limit of 0 or less disables the limiter. The table is bounded
+        by periodic eviction of stale entries, so the limiter itself
+        cannot grow without bound under a many-IP flood.
+        """
+        hits: dict[str, deque[float]] = {}
+        last_sweep = 0.0
+
+        def limited(ip: str) -> bool:
+            nonlocal last_sweep
+            if limit_per_min <= 0:
+                return False
+            now = time.monotonic()
+            if now - last_sweep >= 60:
+                last_sweep = now
+                stale = [k for k, dq in hits.items() if not dq or dq[-1] <= now - 60]
+                for k in stale:
+                    del hits[k]
+            dq = hits.setdefault(ip, deque())
+            while dq and dq[0] <= now - 60:
+                dq.popleft()
+            if len(dq) >= limit_per_min:
+                return True
+            dq.append(now)
             return False
-        now = time.monotonic()
-        _sweep(now)
-        dq = _hits.setdefault(ip, deque())
-        while dq and dq[0] <= now - 60:
-            dq.popleft()
-        if len(dq) >= write_limit_per_min:
-            return True
-        dq.append(now)
-        return False
 
-    async def _guard(request: Request) -> JSONResponse | None:
-        """Auth + rate limit for write routes. Returns a response to short-circuit."""
-        if api_key is not None:
-            got = request.headers.get("x-api-key", "")
-            if not hmac.compare_digest(got, api_key):
-                return JSONResponse(
-                    status_code=401,
-                    content={"error": "unauthorized", "hint": "provide X-API-Key"},
-                )
-        elif not allow_unauthenticated_writes:
-            # Fail closed: no key configured and unauthenticated writes
-            # were not explicitly allowed. Missing configuration must
-            # not silently grant write access.
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "error": "unauthorized",
-                    "hint": "server has no API key configured and "
-                    "unauthenticated writes are not allowed",
-                },
-            )
-        if _rate_limited(_client_ip(request)):
+        return limited
+
+    _write_limited = _make_limiter(write_limit_per_min)
+    # Reads are unauthenticated and some (verify, history) cost O(chain
+    # length), so they get their own, larger budget instead of sharing
+    # the write budget or running unlimited (Prompt 8). /health stays
+    # unlimited: it is a liveness probe and costs nothing.
+    _read_limited = _make_limiter(read_limit_per_min)
+
+    def _deny(ip: str, path: str, status: int, hint: str) -> JSONResponse:
+        # Denials are logged: the verdict log records proposals only,
+        # and 401s short-circuit before it, so without this an abuse
+        # attempt leaves no trace in server logs (Prompt 8). The
+        # response shape is unchanged: 401 keeps the "unauthorized"
+        # error with a hint, 429 keeps "rate_limited" with Retry-After.
+        log.warning("denied %s from %s: %s (%s)", status, ip, path, hint)
+        if status == 429:
             return JSONResponse(
                 status_code=429,
                 content={"error": "rate_limited", "retry_after": 60},
                 headers={"Retry-After": "60"},
             )
+        return JSONResponse(
+            status_code=status, content={"error": "unauthorized", "hint": hint}
+        )
+
+    async def _guard(request: Request) -> JSONResponse | None:
+        """Auth + rate limit for write routes. Returns a response to short-circuit."""
+        ip = _client_ip(request)
+        path = request.url.path
+        if api_key is not None:
+            got = request.headers.get("x-api-key", "")
+            if not hmac.compare_digest(got, api_key):
+                return _deny(ip, path, 401, "provide X-API-Key")
+        elif not allow_unauthenticated_writes:
+            # Fail closed: no key configured and unauthenticated writes
+            # were not explicitly allowed. Missing configuration must
+            # not silently grant write access.
+            return _deny(
+                ip,
+                path,
+                401,
+                "server has no API key configured and "
+                "unauthenticated writes are not allowed",
+            )
+        if _write_limited(ip):
+            return _deny(ip, path, 429, "rate_limited")
+        return None
+
+    def _read_guard(request: Request) -> JSONResponse | None:
+        """Rate limit for read routes. Returns a response to short-circuit."""
+        ip = _client_ip(request)
+        if _read_limited(ip):
+            return _deny(ip, request.url.path, 429, "rate_limited")
         return None
 
     @app.get("/health")
@@ -168,8 +232,11 @@ def create_app(
 
     @app.get("/v1/state")
     def get_state(
-        version: int | None = None, checkpoint: str | None = None
+        request: Request, version: int | None = None, checkpoint: str | None = None
     ) -> JSONResponse:
+        denied = _read_guard(request)
+        if denied is not None:
+            return denied
         if version is not None and checkpoint is not None:
             return JSONResponse(
                 status_code=400,
@@ -220,7 +287,7 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
-        body = await _read_body(request)
+        body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
         if not isinstance(body.get("state"), dict):
@@ -241,6 +308,10 @@ def create_app(
                 expected_version=body.get("expected_version"),
                 idempotency_key=body.get("idempotency_key"),
             )
+        except RecursionError:
+            # A body that parses but is too deeply nested for the
+            # canonicalizer is a client error, not a 500 (Prompt 8).
+            return _bad_request("state is nested too deeply")
         except ConflictError as e:
             return JSONResponse(
                 status_code=409, content={"error": "conflict", "detail": str(e)}
@@ -259,7 +330,7 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
-        body = await _read_body(request)
+        body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
         if not _is_str_or_null(body.get("name")):
@@ -278,7 +349,7 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
-        body = await _read_body(request)
+        body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
         if not _is_str_or_null(body.get("name")):
@@ -317,11 +388,22 @@ def create_app(
         )
 
     @app.get("/v1/history")
-    def get_history(limit: int | None = None) -> dict[str, Any]:
+    def get_history(request: Request, limit: int | None = None) -> Any:
+        denied = _read_guard(request)
+        if denied is not None:
+            return denied
+        if limit is not None and limit < 0:
+            # SQLite treats a negative LIMIT as unlimited, so an
+            # unvalidated negative limit silently returns the whole
+            # log (Prompt 8).
+            return _bad_request("limit must be zero or more")
         return {"history": work.history(limit=limit)}
 
     @app.get("/v1/proposals/{seq}")
-    def get_proposal(seq: int) -> JSONResponse:
+    def get_proposal(request: Request, seq: int) -> JSONResponse:
+        denied = _read_guard(request)
+        if denied is not None:
+            return denied
         try:
             proposal = work.proposal(seq)
         except KeyError as e:
@@ -331,11 +413,17 @@ def create_app(
         return JSONResponse(status_code=200, content={"proposal": proposal})
 
     @app.get("/v1/checkpoints")
-    def get_checkpoints() -> dict[str, Any]:
+    def get_checkpoints(request: Request) -> Any:
+        denied = _read_guard(request)
+        if denied is not None:
+            return denied
         return {"checkpoints": work.checkpoints()}
 
     @app.get("/v1/verify")
-    def get_verify() -> dict[str, Any]:
+    def get_verify(request: Request) -> Any:
+        denied = _read_guard(request)
+        if denied is not None:
+            return denied
         return {"ok": work.verify()}
 
     return app

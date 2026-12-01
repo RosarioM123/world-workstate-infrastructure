@@ -222,16 +222,24 @@ JSONL from a file, or `-` for stdin. `world --help` and
 1 clean error, 2 missing server extra, 130 keyboard
 interrupt. `world serve` needs `".[server]"`; without an API
 key, writes fail closed unless `--allow-unauthenticated` is
-passed (local development only).
+passed (local development only). `world serve` also takes
+`--rate-limit` (writes/min/IP, default 60),
+`--read-rate-limit` (reads/min/IP, default 300; `/health` is
+exempt), and `--max-body-bytes` (default 1048576; a larger write
+body is refused with 413).
 
 ## HTTP API: `world.server.create_app`
 
-`create_app(name: str, *, dir: str | None = None, invariants: list[Invariant] | tuple[Invariant, ...] = (), api_key: str | None = None, write_limit_per_min: int = 60, trust_forwarded_for: bool = False, allow_unauthenticated_writes: bool = False, actor: str | None = None) -> FastAPI`
+`create_app(name: str, *, dir: str | None = None, invariants: list[Invariant] | tuple[Invariant, ...] = (), api_key: str | None = None, write_limit_per_min: int = 60, read_limit_per_min: int = 300, max_body_bytes: int = 1048576, trust_forwarded_for: bool = False, allow_unauthenticated_writes: bool = False, actor: str | None = None) -> FastAPI`
 
 Routes: `GET /health`, `GET /v1/state`, `POST /v1/update`,
 `POST /v1/checkpoint`, `POST /v1/resume`, `GET /v1/history`,
 `GET /v1/proposals/{seq}`, `GET /v1/checkpoints`,
 `GET /v1/verify`. Stale `expected_version` returns 409;
 mistyped fields return 400; unauthenticated writes return 401
-unless explicitly allowed. Run with
+unless explicitly allowed; a write body over `max_body_bytes`
+returns 413 `payload_too_large`; a body nested too deeply
+returns 400; a negative history `limit` returns 400; reads over
+`read_limit_per_min` return 429 with `Retry-After: 60`. Every
+401 and 429 is logged with the client IP and route path. Run with
 `world serve <name> [--host 127.0.0.1] [--port 8000]`.

@@ -499,6 +499,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         invariants=invariants,
         api_key=api_key,
         write_limit_per_min=args.rate_limit,
+        read_limit_per_min=args.read_rate_limit,
+        max_body_bytes=args.max_body_bytes,
         allow_unauthenticated_writes=args.allow_unauthenticated,
     )
     uvicorn.run(app, host=args.host, port=args.port)
@@ -640,6 +642,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument(
         "--rate-limit", type=int, default=60, help="writes/min/IP, 0 to disable"
+    )
+    s.add_argument(
+        "--read-rate-limit",
+        type=int,
+        default=300,
+        help="reads/min/IP, 0 to disable (Prompt 8; /health is exempt)",
+    )
+    s.add_argument(
+        "--max-body-bytes",
+        type=int,
+        default=1048576,
+        help="largest write body accepted in bytes (413 over it)",
     )
     s.add_argument(
         "--allow-unauthenticated",
