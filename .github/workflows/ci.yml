@@ -48,6 +48,25 @@ jobs:
           python -m pytest tests/test_csharp_verifier.py -q --no-cov -p no:cacheprovider 2>&1 | tee csharp-verifier.log
           grep -q "4 passed" csharp-verifier.log || (echo "C# verifier tests were skipped: dotnet must be present on the runner" >&2 && exit 1)
 
+  dependency-audit:
+    # Prompt 8 (2026-12-02): the pinned dependencies were audited
+    # clean once by hand (pip-audit 2.10.1, 2026-12-01); this job
+    # keeps that check running on every push, so a future known
+    # vulnerability in the installed environment fails the build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies and pip-audit
+        run: |
+          pip install -e ".[test]"
+          pip install pip-audit==2.10.1
+      - name: Audit installed dependencies for known vulnerabilities
+        run: pip-audit
+
   lint:
     runs-on: ubuntu-latest
     steps:

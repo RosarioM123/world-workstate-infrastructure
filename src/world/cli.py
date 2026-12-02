@@ -23,6 +23,11 @@ from .core import (
     World,
 )
 
+#: Largest CLI input file accepted in bytes (``--max-input-bytes``).
+#: Same default as the HTTP server's ``max_body_bytes`` (Prompt 8):
+#: a local input over this size is refused rather than loaded whole.
+_DEFAULT_MAX_INPUT_BYTES = 1_048_576
+
 
 def _storage_dir(args: argparse.Namespace) -> Path:
     """Resolve the storage dir the way :class:`World` does.
@@ -72,9 +77,51 @@ def _world(
     return World(args.name, dir=args.dir, invariants=invariants)
 
 
-def _load_json_file(path_str: str) -> dict[str, Any]:
-    text = sys.stdin.read() if path_str == "-" else Path(path_str).read_text()
-    data = json.loads(text)
+def _read_input(path_str: str, *, max_bytes: int) -> str:
+    """Read a CLI input file (``-`` for stdin) as text, capped in bytes.
+
+    Reads at most one byte past the cap, so an oversized input is
+    refused without loading it whole. Raises ValueError naming the
+    source and the cap when over; a missing file raises OSError,
+    reported cleanly by :func:`main`, as before.
+    """
+    if path_str == "-":
+        source = "stdin"
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            raw = buf.read(max_bytes + 1)
+        else:
+            # A text-only stdin (for example a test double whose
+            # read() takes no size): read it whole, then cap by
+            # encoded byte length below.
+            raw = sys.stdin.read().encode("utf-8")
+    else:
+        source = path_str
+        with open(path_str, "rb") as fh:
+            raw = fh.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(
+            f"input from {source} is over {max_bytes} bytes"
+            " (use --max-input-bytes to raise the cap)"
+        )
+    return raw.decode("utf-8")
+
+
+def _parse_json(text: str) -> Any:
+    """``json.loads`` with a deeply nested input reported cleanly.
+
+    The C parser raises RecursionError past its nesting limit; the
+    CLI reports that as a ValueError (a clean one-line error) rather
+    than a traceback, matching the server's 400 for the same input.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError as e:
+        raise ValueError("input nested too deeply to parse") from e
+
+
+def _load_json_file(path_str: str, *, max_bytes: int) -> dict[str, Any]:
+    data = _parse_json(_read_input(path_str, max_bytes=max_bytes))
     if not isinstance(data, dict):
         raise TypeError("top-level JSON must be an object")
     return data
@@ -90,7 +137,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     w = _world(args)
     try:
         seq = w.update(
-            _load_json_file(args.file),
+            _load_json_file(args.file, max_bytes=args.max_input_bytes),
             actor=args.actor,
             note=args.note or "",
             expected_version=args.expected_version,
@@ -109,8 +156,8 @@ def cmd_update(args: argparse.Namespace) -> int:
 def cmd_update_many(args: argparse.Namespace) -> int:
     """Apply many updates from a JSONL file (one state per line)."""
     w = _world(args)
-    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
-    states = [json.loads(line) for line in text.splitlines() if line.strip()]
+    text = _read_input(args.file, max_bytes=args.max_input_bytes)
+    states = [_parse_json(line) for line in text.splitlines() if line.strip()]
     try:
         seqs = w.update_many(
             states,
@@ -342,14 +389,14 @@ def cmd_import(args: argparse.Namespace) -> int:
     import into a differently named world.
     """
     w = _world(args)
-    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+    text = _read_input(args.file, max_bytes=args.max_input_bytes)
     source_name: str | None = None
     key_records: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     for line in text.splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        row = _parse_json(line)
         if not isinstance(row, dict):
             raise TypeError("export line must be a JSON object")
         line_type = row.get("type")
@@ -445,7 +492,7 @@ def cmd_import_transcript(args: argparse.Namespace) -> int:
     from .producers import import_transcript
 
     w = _world(args)
-    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+    text = _read_input(args.file, max_bytes=args.max_input_bytes)
     try:
         seq = import_transcript(w, text, actor=args.actor)
     except ImportError:
@@ -512,6 +559,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "--dir", default=None, help="storage dir (default $WORLD_DIR or ~/.world)"
+    )
+    p.add_argument(
+        "--max-input-bytes",
+        type=int,
+        default=_DEFAULT_MAX_INPUT_BYTES,
+        help="largest CLI input file accepted in bytes (error over it; "
+        "same default as the server's --max-body-bytes)",
     )
 
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -672,6 +726,13 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except (ValueError, TypeError) as e:
         print(f"error: {e}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        # Prompt 8: a deeply nested committed state recurses past
+        # the interpreter limit in a path that runs after parsing
+        # (for example `world diff` walking the document); report
+        # it as a clean error, not a traceback.
+        print("error: input nested too deeply", file=sys.stderr)
         return 1
     except OSError as e:
         # Prompt 7: input/output failures (missing --file, unwritable

@@ -764,6 +764,12 @@ class World:
 
     def history(self, limit: int | None = None) -> list[dict[str, Any]]:
         """The verdict log, oldest first (REJECTED attempts included)."""
+        if limit is not None and limit < 0:
+            # Prompt 8: SQLite treats a negative LIMIT as unlimited,
+            # so a negative limit used to return the full log by
+            # accident (the server route already rejects it with
+            # 400; the primitive refuses it here for every caller).
+            raise ValueError(f"history limit must not be negative, got {limit}")
         query = (
             "SELECT seq, timestamp, actor, note, status FROM versions ORDER BY seq ASC"
         )
