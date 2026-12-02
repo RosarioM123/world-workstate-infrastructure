@@ -4,14 +4,14 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-01** (Mission Day 20, Prompt 8). **Version:** 0.1.0.
+**Updated 2026-12-02** (Mission Day 21, Prompt 8). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 606 passing, 0 failing (full suite run locally
-2026-12-01, Python 3.12.3, on the Prompt 8 branch tree; the
-Prompt 8 pass added 21 tests: HTTP abuse-surface and agent-attack
-tests).
+**Tests:** 619 passing, 0 failing (full suite run locally
+2026-12-02, Python 3.12.3, on the Prompt 8 branch tree; the
+Prompt 8 second slice added 13 tests: CLI input caps, deep-nesting
+clean errors, and the negative history limit).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
@@ -100,6 +100,11 @@ Core dependency-free (stdlib only).
   server overrides the actor (the self-asserted-actor limit,
   ADR 0006 still open). Dependency audit 2026-12-01 (pip-audit
   2.10.1): no known vulnerabilities in the pinned deps.
+  **Second slice (2026-12-02):** the same guards reach the
+  local CLI: input files are capped at 1 MiB
+  (`--max-input-bytes`), deeply nested input is a clean error,
+  `World.history` refuses a negative limit at the primitive,
+  and CI runs pip-audit on every push.
 - **Prompt 7 developer experience (2026-11-30):** missing input
   files, a `$WORLD_DIR` naming a file, and bad `--invariants`
   specs are now one-line CLI errors instead of tracebacks;

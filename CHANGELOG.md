@@ -7,6 +7,24 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 8 security and reliability, second slice (2026-12-02,
+  Mission Day 21). The local CLI surface gets the same abuse
+  guards the HTTP boundary got on Day 20: CLI input files
+  (`update`, `update-many`, `import`, `import-transcript`,
+  file or stdin) are capped at 1 MiB
+  (`--max-input-bytes`, default 1048576, same default as the
+  server's `--max-body-bytes`); over the cap exits 1 with a
+  one-line error and nothing is committed. A JSON input nested
+  too deeply exits 1 cleanly instead of a `RecursionError`
+  traceback, and a bad JSONL or import line aborts before any
+  append. `main()` catches `RecursionError` as a clean error,
+  covering paths that run after parsing (for example
+  `world diff` on a deeply nested committed state).
+  `World.history` now refuses a negative limit with
+  `ValueError`, so the guard lives at the primitive, not only
+  at the HTTP route (which already returned 400). CI gains a
+  `dependency-audit` job running pip-audit 2.10.1 on every push.
+  13 new tests in `tests/test_world_cli_abuse.py`.
 - Prompt 8 security and reliability, first slice (2026-12-01,
   Mission Day 20). HTTP abuse-surface hardening in
   `src/world/server.py`: write bodies are capped at 1 MiB

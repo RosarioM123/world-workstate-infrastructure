@@ -73,8 +73,10 @@ database when absent; the same call reopens an existing world.
   append-only; resume never rewrites it.
 - `World.checkpoints() -> list[dict[str, Any]]`
 - `World.history(limit: int | None = None) -> list[dict[str, Any]]`
-  The verdict log, newest first: every COMMITTED and REJECTED
-  row with seq, timestamp, actor, note, status, and hash.
+  The verdict log, oldest first: every COMMITTED and REJECTED
+  row with seq, timestamp, actor, note, status, and hash. A
+  negative limit raises `ValueError` (Prompt 8: SQLite would
+  otherwise treat it as unlimited and return the full log).
 - `World.proposal(seq: int) -> dict[str, Any]`
   One proposal row, any status.
 - `World.verify() -> bool`
@@ -222,7 +224,11 @@ JSONL from a file, or `-` for stdin. `world --help` and
 1 clean error, 2 missing server extra, 130 keyboard
 interrupt. `world serve` needs `".[server]"`; without an API
 key, writes fail closed unless `--allow-unauthenticated` is
-passed (local development only). `world serve` also takes
+passed (local development only). CLI input files (`update`,
+`update-many`, `import`, `import-transcript`) are capped at
+1 MiB by `--max-input-bytes` (default 1048576); over the cap,
+or a JSON input nested too deeply, exits 1 with a one-line
+error and nothing is committed. `world serve` also takes
 `--rate-limit` (writes/min/IP, default 60),
 `--read-rate-limit` (reads/min/IP, default 300; `/health` is
 exempt), and `--max-body-bytes` (default 1048576; a larger write

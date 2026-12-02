@@ -274,12 +274,29 @@ setuptools 84.2.1) reported no known vulnerabilities. The audit
 ran in a scratch venv and is not part of CI; adding it to CI is
 an open follow-up, not claimed here.
 
+**Local CLI surface (Prompt 8, second slice, 2026-12-02):**
+pinned by `tests/test_world_cli_abuse.py` (13 tests). The CLI
+file-input paths (`update`, `update-many`, `import`,
+`import-transcript`, file or stdin) had the same shapes as the
+HTTP abuse surface: a 2 MB `update --file` committed, and a
+20,000-level JSON file raised an uncaught `RecursionError`.
+CLI inputs are now capped at 1 MiB (`--max-input-bytes`,
+default 1048576, same default as the server's
+`--max-body-bytes`); over the cap exits 1 with a one-line
+error and nothing is committed. A JSON input nested too deeply
+exits 1 cleanly, and a bad JSONL or import line aborts before
+any append. `main()` catches `RecursionError` as a clean error
+for paths that run after parsing (for example `world diff` on
+a deeply nested committed state). The negative history limit
+is now refused at the primitive: `World.history(limit=-5)`
+raises `ValueError`, so the CLI and every library caller get
+the guard, not only the HTTP route. pip-audit 2.10.1 now runs
+in CI (`.github/workflows/ci.yml`, `dependency-audit` job).
+
 **Still open after this slice:** per-actor identity and RBAC
 (ADR 0006); requiring authentication on read routes (a product
 decision: reads are documented open today); whole-world deletion
-semantics; the CLI `update` path has no body-size or depth guard
-(the server boundary is guarded, the local CLI is not); pip-audit
-in CI. None of these is claimed as done.
+semantics. None of these is claimed as done.
 
 ---
 

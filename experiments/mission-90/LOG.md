@@ -1860,3 +1860,77 @@ in CI is an open follow-up. Prompt 3's proposed-only items
 still wait for Rosario's review. The real two-model run from
 Prompt 4 still needs credentials. Open decisions unchanged
 (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).
+
+## Day 21 - 2026-12-02 (Prompt 8, Phase 5, second slice)
+
+**Problem:** Prompt 8 continues. Day 20 hardened the HTTP
+boundary; the local CLI surface had the same abuse shapes,
+probed live before any change: a 2 MB `world update --file`
+committed with exit 0; a 20,000-level JSON file raised an
+uncaught `RecursionError` traceback; `world history
+--limit -5` returned the full log because `World.history`
+passed a negative LIMIT straight to SQLite; the same
+unbounded-read and deep-nesting exposure existed in
+`update-many`, `import`, and `import-transcript`; pip-audit
+was not in CI.
+
+**Changes:** `src/world/core.py` (`World.history` raises
+`ValueError` on a negative limit, so the guard lives at the
+primitive). `src/world/cli.py`: `_read_input` reads file or
+stdin bytes capped at 1 MiB (same default as the server's
+`max_body_bytes`), raising `ValueError` naming the source and
+the cap; top-level `--max-input-bytes` flag (default
+1048576) threads the cap through, mirroring the server
+parameter; `_parse_json` converts a parser `RecursionError`
+into a clean `ValueError`; `update`, `update-many`, `import`,
+and `import-transcript` use both (a bad line aborts before
+any append, since all three paths parse fully before the
+first write); `main()` catches `RecursionError` as a clean
+one-line error, covering paths that run after parsing (for
+example `world diff` on a deeply nested committed state).
+`.github/workflows/ci.yml`: new `dependency-audit` job running
+pip-audit 2.10.1 on every push. New
+`tests/test_world_cli_abuse.py` (13 tests). Docs: CHANGELOG
+second-slice entry; STATUS.md header date 2026-12-02, counts
+606 to 619, Prompt 8 note; README counts 606 to 619 (5
+places); `docs/SECURITY.md` Prompt 8 addendum (the CLI
+`update` gap and the pip-audit-in-CI follow-up are closed);
+`docs/API.md` (`--max-input-bytes`, negative-limit
+`ValueError`, plus a one-word correction: `World.history`
+returns the log oldest first, not newest first, per the
+`ORDER BY seq ASC` query).
+
+**Verification:** Baseline 606 passed before changes.
+Targeted tests: 13 passed in the new file (13 failed
+test-first, as intended, before implementation). Live probes
+after the fix: 2 MB file exits 1 with a one-line error and
+nothing committed; 20,000-level file exits 1 cleanly;
+`history --limit -5` exits 1 cleanly. Full suite after
+changes: 619 passed, 1 warning. Ruff check and format clean
+on changed code (full-scope `ruff check` shows only the 2
+pre-existing DTZ001 errors in `tests/test_sdk.py`, which CI
+pins 0.17.5 accepts; local ruff is 0.16.9); mypy clean on
+`src/world` and on the full CI scope. One test-run note: the
+first full-suite run after the change failed
+`test_cli_update_from_stdin`, because the stdin fallback
+called `read(n)` on a test double whose `read()` takes no
+size; the fallback now calls `read()` with no argument and
+caps by encoded byte length. One ruff fix during
+development: import-block sorting after adding the module
+constant. One format pass on the new test file. One
+correction during the run: a docs edit briefly dropped the
+Prompt 7 bullet header in CHANGELOG.md; caught in the diff
+review and restored before committing.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after
+the push, per the Day 15 convention)
+- feat: CLI input caps, deep-nesting clean errors, negative history limit (Prompt 8)
+- docs: Day 21 mission log, changelog, status, counts to 619
+
+**What remains:** Prompt 8 continues. Per-actor RBAC (ADR
+0006), requiring auth on read routes, and whole-world
+deletion semantics are Rosario's decisions, not implemented.
+Prompt 3's proposed-only items still wait for Rosario's
+review. The real two-model run from Prompt 4 still needs
+credentials. Open decisions unchanged (H-1, L-1/L-2/L-3,
+D-7/D-8, L-6/F3b).
