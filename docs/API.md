@@ -32,6 +32,10 @@ it as a one-line `error:` with exit 1.
 - `ValueError`: invalid input (bad world name, bad config, a
   revision-graph violation in `validate_state`, a malformed
   export). The CLI prints `error: ...` and exits 1.
+- `TypeError`: a mistyped argument (a non-dict state, a
+  non-string checkpoint name). The CLI prints `error: ...`
+  and exits 1; the HTTP API returns 400 for a null checkpoint
+  name.
 - `KeyError`: an unknown version, checkpoint, proposal seq, or a
   world with no saved handoff state. The CLI prints `error: ...`
   and exits 1.
@@ -245,7 +249,8 @@ Routes: `GET /health`, `GET /v1/state`, `POST /v1/update`,
 mistyped fields return 400; unauthenticated writes return 401
 unless explicitly allowed; a write body over `max_body_bytes`
 returns 413 `payload_too_large`; a body nested too deeply
-returns 400; a negative history `limit` returns 400; reads over
+returns 400; a negative history `limit` returns 400; a null
+checkpoint `name` returns 400; reads over
 `read_limit_per_min` return 429 with `Retry-After: 60`. Every
 401 and 429 is logged with the client IP and route path. Run with
 `world serve <name> [--host 127.0.0.1] [--port 8000]`.

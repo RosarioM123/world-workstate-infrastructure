@@ -1934,3 +1934,64 @@ Prompt 3's proposed-only items still wait for Rosario's
 review. The real two-model run from Prompt 4 still needs
 credentials. Open decisions unchanged (H-1, L-1/L-2/L-3,
 D-7/D-8, L-6/F3b).
+
+## Day 22 - 2026-12-03 (Prompt 8, Phase 5, third slice)
+
+**Problem:** Prompt 8 continues. Days 20 and 21 hardened the
+HTTP and CLI abuse surfaces, but a null-slip remained on the
+two routes that take a checkpoint name, probed live before any
+change: `POST /v1/checkpoint {"name": null}` returned 500
+(the core name regex got None and raised an uncaught
+TypeError); `POST /v1/resume {"name": null}` returned 200
+COMMITTED and appended a new version (a None checkpoint means
+"no checkpoint" in `World.state`, so resume read the tip and
+re-committed it as a phantom version). Verified NOT gaps on
+the same probe run, no change: `GET /v1/state` with
+`version=-1` or `version=999` is 404, `GET /v1/proposals/-5`
+is 404, a duplicate checkpoint name is 400, a missing or
+empty resume name is 404, an integer checkpoint name is 400,
+a list state is 400, `history?limit=0` returns an empty list.
+
+**Changes:** `src/world/core.py`: `World.checkpoint` and
+`World.resume` refuse a non-string name with `TypeError`,
+so the guard lives at the primitive and every caller gets it
+(the wrong-type convention already used for non-dict states).
+`src/world/server.py`: `post_checkpoint` and
+`post_resume` require `name` to be a string and return 400
+`name must be a string` for null or any other non-string; a
+missing name still resolves to `""` and 404s as an unknown
+checkpoint, unchanged. New tests: 2 server-abuse null-name
+tests plus a core non-string-name test (3 total). Docs:
+CHANGELOG third-slice entry; STATUS.md header date
+2026-12-03, counts 619 to 622, Prompt 8 note; README counts
+619 to 622 (5 places); `docs/SECURITY.md` Prompt 8 addendum
+with the null-name verdicts and the verified-clean probes;
+`docs/API.md` (null-name 400, `TypeError` in the errors list).
+
+**Verification:** Baseline 619 passed before changes.
+Targeted tests: 3 passed (3 failed test-first, as intended,
+before implementation). Live probes after the fix: null
+checkpoint name is 400 with nothing committed; null resume
+name is 400 with the version unmoved; every previously clean
+probe stays clean. Full suite after changes: 622 passed, 1
+warning. Ruff check and format clean on changed code; mypy
+clean on `src/world`. One ruff fix during development:
+TRY004 prefers `TypeError` for a mistyped argument, so the
+primitive guard raises `TypeError` (matching the existing
+non-dict-state convention) instead of the first-draft
+`ValueError`. One correction during the run: a docs edit
+briefly dropped paragraphs from the server module docstring;
+caught in the diff review and restored before committing.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after
+the push, per the Day 15 convention)
+- feat: null checkpoint name is a clean 400, not a 500 or a silent re-commit (Prompt 8)
+- docs: Day 22 mission log, changelog, status, counts to 622
+
+**What remains:** Prompt 8 continues. Per-actor RBAC (ADR
+0006), requiring auth on read routes, and whole-world
+deletion semantics are Rosario's decisions, not implemented.
+Prompt 3's proposed-only items still wait for Rosario's
+review. The real two-model run from Prompt 4 still needs
+credentials. Open decisions unchanged (H-1, L-1/L-2/L-3,
+D-7/D-8, L-6/F3b).

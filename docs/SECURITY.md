@@ -293,6 +293,26 @@ raises `ValueError`, so the CLI and every library caller get
 the guard, not only the HTTP route. pip-audit 2.10.1 now runs
 in CI (`.github/workflows/ci.yml`, `dependency-audit` job).
 
+**Null checkpoint name (Prompt 8, third slice, 2026-12-03):**
+pinned by two tests in `tests/test_world_server_abuse.py`
+plus a core test in `tests/test_world_core.py`. A null
+checkpoint `name` used to 500 the checkpoint route (the
+core name regex got `None` and raised an uncaught
+`TypeError`) and silently re-commit the current tip on the
+resume route (a `None` checkpoint means "no checkpoint" in
+`World.state`, so resume read the tip and appended it as a
+phantom version). Both routes now return 400 `name must be a
+string` for a null or non-string name, and `World.checkpoint`
+and `World.resume` refuse a non-string name with `TypeError`
+at the primitive, so every caller gets the guard. A missing
+name still 404s as an unknown checkpoint, unchanged.
+Verified NOT gaps on the same probe run, no change:
+`GET /v1/state` with `version=-1` or `version=999` is 404,
+`GET /v1/proposals/-5` is 404, a duplicate checkpoint name
+is 400, a missing or empty resume name is 404, an integer
+checkpoint name is 400, a list state is 400,
+`history?limit=0` returns an empty list.
+
 **Still open after this slice:** per-actor identity and RBAC
 (ADR 0006); requiring authentication on read routes (a product
 decision: reads are documented open today); whole-world deletion

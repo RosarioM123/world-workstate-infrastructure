@@ -4,14 +4,15 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-02** (Mission Day 21, Prompt 8). **Version:** 0.1.0.
+**Updated 2026-12-03** (Mission Day 22, Prompt 8). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 619 passing, 0 failing (full suite run locally
-2026-12-02, Python 3.12.3, on the Prompt 8 branch tree; the
-Prompt 8 second slice added 13 tests: CLI input caps, deep-nesting
-clean errors, and the negative history limit).
+**Tests:** 622 passing, 0 failing (full suite run locally
+2026-12-03, Python 3.12.3, on the Prompt 8 branch tree; the
+Prompt 8 third slice added 3 tests: null checkpoint-name
+handling on the checkpoint and resume routes and at the
+primitive).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
@@ -105,6 +106,11 @@ Core dependency-free (stdlib only).
   (`--max-input-bytes`), deeply nested input is a clean error,
   `World.history` refuses a negative limit at the primitive,
   and CI runs pip-audit on every push.
+  **Third slice (2026-12-03):** a null checkpoint `name` is a
+  400 on the checkpoint and resume routes instead of a 500
+  (checkpoint) or a silent re-commit of the tip (resume);
+  `World.checkpoint` and `World.resume` refuse a non-string
+  name with `TypeError` at the primitive.
 - **Prompt 7 developer experience (2026-11-30):** missing input
   files, a `$WORLD_DIR` naming a file, and bad `--invariants`
   specs are now one-line CLI errors instead of tracebacks;

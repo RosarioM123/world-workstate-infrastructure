@@ -7,6 +7,16 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 8 security and reliability, third slice (2026-12-03,
+  Mission Day 22). A null checkpoint name no longer 500s the
+  checkpoint route or silently re-commits the tip on the resume
+  route: `POST /v1/checkpoint` and `POST /v1/resume` with a
+  null `name` return 400 `name must be a string`, and
+  `World.checkpoint` / `World.resume` refuse a non-string name
+  with `TypeError` at the primitive, so every caller gets the
+  guard. A missing name still 404s as an unknown checkpoint.
+  3 new tests (server-abuse null-name tests, core non-string
+  name test).
 - Prompt 8 security and reliability, second slice (2026-12-02,
   Mission Day 21). The local CLI surface gets the same abuse
   guards the HTTP boundary got on Day 20: CLI input files
