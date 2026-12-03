@@ -7,6 +7,10 @@ and 429 denials are not logged. The five Prompt 8 agent attacks
 get verdicts here too: read another project, modify unauthorized
 decisions, delete or overwrite evidence, escalate permissions,
 unintended actions.
+
+Probed gap (2026-12-03, before the fix): a null checkpoint name
+500s the checkpoint route and silently re-commits the tip on the
+resume route.
 """
 
 import logging
@@ -255,3 +259,26 @@ def test_locked_field_change_by_another_actor_is_rejected_over_http(store):
     assert r.status_code == 422
     assert r.json()["status"] == "REJECTED"
     assert World("srv", dir=store).version == 1
+
+
+# --- Gap F: null checkpoint name --------------------------------------------
+
+
+def test_null_checkpoint_name_is_400_not_500(store):
+    c = _open_client(store)
+    r = c.post("/v1/checkpoint", json={"name": None})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert World("srv", dir=store).version == 0
+
+
+def test_null_resume_name_is_400_and_appends_nothing(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    c.post("/v1/checkpoint", json={"name": "cp1"})
+    r = c.post("/v1/resume", json={"name": None})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    w = World("srv", dir=store)
+    assert w.version == 1
+    assert len(w.history()) == 1

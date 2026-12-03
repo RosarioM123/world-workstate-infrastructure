@@ -681,6 +681,12 @@ class World:
         :meth:`state` and :meth:`resume` can later prove the pin still
         points at the same chain content (Prompt 3 F3a).
         """
+        if not isinstance(name, str):
+            # Prompt 8: a None name used to reach the regex as a
+            # TypeError, which the server surfaced as a 500.
+            raise TypeError(
+                f"checkpoint name must be a string, got {type(name).__name__}"
+            )
         if not _NAME_RE.fullmatch(name):
             raise ValueError(
                 f"invalid checkpoint name {name!r}: use letters, digits, '-' and '_'"
@@ -733,6 +739,13 @@ class World:
         :meth:`state`), so resuming a repointed checkpoint raises
         :class:`InvariantViolation` and appends nothing.
         """
+        if not isinstance(name, str):
+            # Prompt 8: a None name used to mean "no checkpoint" in
+            # state(), so resume silently re-committed the current tip
+            # as a phantom version instead of failing.
+            raise TypeError(
+                f"checkpoint name must be a string, got {type(name).__name__}"
+            )
         target = self.state(checkpoint=name)  # KeyError on unknown name
         return self.update(
             target,

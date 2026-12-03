@@ -17,7 +17,9 @@ Abuse surface (Prompt 8): write bodies are capped at
 too deeply for the JSON parser or the canonicalizer is a 400, not
 a 500; read routes have their own per-IP rate budget
 (``read_limit_per_min``, default 300; ``/health`` is exempt as a
-liveness probe); a negative history ``limit`` is a 400; and every
+liveness probe); a negative history ``limit`` is a 400; a null
+checkpoint ``name`` is a 400, not a 500 on checkpoint or a silent
+re-commit of the tip on resume; and every
 401 and 429 is logged with the client IP and route path, because
 the verdict log records proposals only and denials would otherwise
 leave no trace.
@@ -333,7 +335,10 @@ def create_app(
         body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
-        if not _is_str_or_null(body.get("name")):
+        if not isinstance(body.get("name", ""), str):
+            # A null name is not "no name": it used to 500 here (the
+            # core regex got None) and silently re-commit the tip on
+            # resume. Missing name still resolves to "" below.
             return _bad_request("name must be a string")
         cp_name = body.get("name", "")
         try:
@@ -352,7 +357,9 @@ def create_app(
         body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
-        if not _is_str_or_null(body.get("name")):
+        if not isinstance(body.get("name", ""), str):
+            # Same null-name guard as the checkpoint route: a null
+            # name used to silently re-commit the current tip.
             return _bad_request("name must be a string")
         if not _is_str_or_null(body.get("actor")):
             return _bad_request("actor must be a string")

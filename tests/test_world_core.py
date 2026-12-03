@@ -88,6 +88,23 @@ def test_checkpoint_errors(tmp_path):
         w.state(version=1, checkpoint="v1")
 
 
+def test_checkpoint_and_resume_reject_non_string_name(tmp_path):
+    # Prompt 8: a None name used to reach the regex as a TypeError
+    # (checkpoint) or silently mean "the current tip" (resume, which
+    # re-committed it as a phantom version). Both refuse it cleanly.
+    w = make_world(tmp_path)
+    w.update({"a": 1})
+    with pytest.raises(TypeError, match="must be a string"):
+        w.checkpoint(None)
+    with pytest.raises(TypeError, match="must be a string"):
+        w.checkpoint(123)
+    with pytest.raises(TypeError, match="must be a string"):
+        w.resume(None)
+    with pytest.raises(TypeError, match="must be a string"):
+        w.resume(123)
+    assert w.version == 1
+
+
 def test_resume_restores_as_new_version(tmp_path):
     w = make_world(tmp_path)
     w.update({"step": 1})
