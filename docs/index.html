@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WORLD — checkpoint and resume for AI agents</title>
-<meta name="description" content="A working browser demo of WORLD: a hash-chained ledger that lets one AI agent hand unfinished work to another without losing evidence, decisions, or constraints. Built by Rosario Medina.">
+<title>WORLD: checkpoint and resume for AI agents</title>
+<meta name="description" content="WORLD is a hash-chained ledger that lets one AI agent hand unfinished work to another. This page is a working demo that runs in your browser.">
 <style>
   :root {
     --paper:#f6f4ee; --ink:#16150f; --muted:#6b675a; --line:#d9d4c5; --line-dark:#16150f;
@@ -16,43 +16,34 @@
          font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; font-size:16px; line-height:1.5; }
   .wrap { max-width:1060px; margin:0 auto; padding:0 20px 72px; }
 
-  /* top strip */
   .topbar { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap;
             border-bottom:2px solid var(--line-dark); padding:14px 0 10px;
-            font-family:var(--mono); font-size:12.5px; letter-spacing:.04em; text-transform:uppercase; }
+            font-family:var(--mono); font-size:12.5px; letter-spacing:.04em; }
   .topbar a { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
   .topbar .right { color:var(--muted); }
 
-  /* header */
-  header { padding:34px 0 8px; max-width:760px; }
-  h1 { font-family:Georgia,"Times New Roman",serif; font-weight:400; font-size:44px; line-height:1.08;
+  header { padding:34px 0 8px; max-width:780px; }
+  h1 { font-family:Georgia,"Times New Roman",serif; font-weight:400; font-size:40px; line-height:1.15;
        letter-spacing:-0.01em; margin:0 0 14px; }
-  h1 em { font-style:italic; }
   .lede { font-size:17.5px; line-height:1.55; margin:0 0 10px; }
-  .byline { font-family:var(--mono); font-size:13px; color:var(--muted); margin:0; }
-  .byline a { color:var(--ink); }
 
-  /* sections */
   section { border-top:1px solid var(--line-dark); margin-top:34px; padding-top:18px; }
-  .kicker { font-family:var(--mono); font-size:12.5px; letter-spacing:.06em; text-transform:uppercase;
-            color:var(--muted); margin:0 0 8px; }
+  .kicker { font-family:var(--mono); font-size:12.5px; color:var(--muted); margin:0 0 8px; }
   h2 { font-family:Georgia,"Times New Roman",serif; font-weight:400; font-size:26px; margin:0 0 10px; }
   p { max-width:720px; }
   .small { font-size:14.5px; color:var(--muted); max-width:720px; }
 
-  /* results table */
   table { border-collapse:collapse; width:100%; max-width:760px; font-size:15px; }
   th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid var(--line); vertical-align:top; }
   th { font-family:var(--mono); font-size:12px; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); font-weight:400; }
   td.num { font-family:var(--mono); }
-  .note { font-size:13.5px; color:var(--muted); max-width:720px; margin-top:10px; }
+  .note { font-size:14px; color:var(--muted); max-width:720px; margin-top:10px; line-height:1.6; }
 
-  /* demo grid */
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:36px; align-items:start; }
-  @media (max-width:840px){ .grid { grid-template-columns:1fr; } h1 { font-size:34px; } }
+  @media (max-width:840px){ .grid { grid-template-columns:1fr; } h1 { font-size:31px; } }
   .step { border-top:1px solid var(--line); padding:16px 0 6px; }
   .step:first-child { border-top:0; padding-top:2px; }
-  .step h3 { font-family:var(--mono); font-size:14px; font-weight:700; letter-spacing:.03em; margin:0 0 6px; }
+  .step h3 { font-family:var(--mono); font-size:14px; font-weight:700; margin:0 0 6px; }
   .step h3 .no { color:var(--muted); font-weight:400; }
   .step p { font-size:14.5px; color:#3c392f; margin:0 0 10px; }
   label { display:block; font-family:var(--mono); font-size:11.5px; letter-spacing:.05em;
@@ -61,7 +52,7 @@
           font-size:15px; font-family:inherit; background:#fffdf7; color:var(--ink); }
   textarea { min-height:56px; resize:vertical; }
   button { appearance:none; border:1px solid var(--line-dark); border-radius:2px; background:var(--ink); color:#fff;
-           padding:9px 14px; font-family:var(--mono); font-size:13px; letter-spacing:.03em; cursor:pointer; margin:10px 8px 0 0; }
+           padding:9px 14px; font-family:var(--mono); font-size:13px; cursor:pointer; margin:10px 8px 0 0; }
   button.ghost { background:transparent; color:var(--ink); }
   button.warn { background:transparent; color:var(--red); border-color:var(--red); }
   button:disabled { opacity:.35; cursor:default; }
@@ -70,27 +61,29 @@
   .bad { color:var(--red); font-weight:700; }
   .gone { opacity:.35; }
 
-  /* ledger */
   .ledger-wrap { position:sticky; top:16px; }
   .ledger-head { display:flex; justify-content:space-between; align-items:baseline; border-bottom:2px solid var(--line-dark); padding-bottom:6px; }
-  .ledger-head .t { font-family:var(--mono); font-size:13px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
+  .ledger-head .t { font-family:var(--mono); font-size:13px; font-weight:700; }
   .ledger-head .c { font-family:var(--mono); font-size:12.5px; color:var(--muted); }
   table.ledger { max-width:none; font-size:13.5px; }
   table.ledger td { padding:8px 10px 8px 0; }
   td.idx { font-family:var(--mono); color:var(--muted); width:28px; }
-  td.kind { font-family:var(--mono); font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; width:86px; color:#3c392f; }
+  td.kind { font-family:var(--mono); font-size:11.5px; text-transform:uppercase; width:86px; color:#3c392f; }
   td.hash { font-family:var(--mono); font-size:11.5px; color:var(--muted); word-break:break-all; width:150px; }
   tr.broken td { background:#fbeae8; }
   tr.broken td.kind, tr.broken td.hash { color:var(--red); }
   .ledger-empty { font-size:14.5px; color:var(--muted); padding:12px 0; }
   .packet { background:var(--wash); border-left:3px solid var(--line-dark); padding:12px 14px; font-size:14.5px; line-height:1.6; margin-top:12px; }
-  .packet strong { font-family:var(--mono); font-size:12px; letter-spacing:.05em; text-transform:uppercase; display:block; margin-bottom:4px; }
+  .packet strong { font-family:var(--mono); font-size:12px; display:block; margin-bottom:4px; }
+
+  ul.issues { max-width:760px; padding-left:18px; line-height:1.6; font-size:15px; }
+  ul.issues li { margin-bottom:8px; }
 
   footer { border-top:2px solid var(--line-dark); margin-top:44px; padding-top:16px;
            font-size:14px; color:#3c392f; line-height:1.65; }
   footer .cols { display:grid; grid-template-columns:1fr 1fr; gap:8px 36px; max-width:900px; }
   @media (max-width:840px){ footer .cols { grid-template-columns:1fr; } }
-  footer h4 { font-family:var(--mono); font-size:12px; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); margin:14px 0 4px; font-weight:400; }
+  footer h4 { font-family:var(--mono); font-size:12px; color:var(--muted); margin:14px 0 4px; font-weight:400; }
   footer p { margin:0 0 8px; }
   footer a { color:var(--ink); }
   .mono { font-family:var(--mono); font-size:12.5px; }
@@ -100,45 +93,45 @@
 <div class="wrap">
 
   <div class="topbar">
-    <div>WORLD — workstate infrastructure</div>
-    <div class="right">New York · est. September 2026 · <a href="https://github.com/RosarioM123/world-workstate-infrastructure">github</a></div>
+    <div>WORLD | workstate infrastructure</div>
+    <div class="right">New York, since Sep 2026 · <a href="https://github.com/RosarioM123/world-workstate-infrastructure">github</a></div>
   </div>
 
   <header>
-    <h1>Agents forget. <em>The ledger doesn&rsquo;t.</em></h1>
-    <p class="lede">WORLD is checkpoint-and-resume for AI agents. When one agent stops mid-task, everything it did, decided, and still has to prove is committed to a hash-chained ledger, so the next agent, on a different model, in a different session, resumes from the record instead of a summary.</p>
-    <p class="byline">Built solo by Rosario Medina, a finance and CS student at Fordham. This page is the actual demo, running in your browser. The full system is open-source Python: 622 tests, all passing, as of Dec 3, 2026.</p>
+    <h1>When an agent stops mid-job, the next one starts over. WORLD is the record it leaves behind.</h1>
+    <p class="lede">An agent's work lives in its context window. The window closes, the work goes with it, and whoever picks the job up next gets a short summary and a confident tone. WORLD moves the work into a ledger instead. Entries are committed as the agent goes, each one hashed against the entry before it. A fresh agent reads the ledger and continues from there.</p>
+    <p class="lede">That is the whole idea. The rest of this page is a demo of it, running in your tab.</p>
   </header>
 
   <section>
-    <p class="kicker">Why this exists — one experiment</p>
-    <h2>A summary is not a handoff</h2>
-    <p>In September 2026 I preregistered a simple test. Agent A does real research work, then hands off to Agent B two ways: once with the summary an agent would normally write, once with a WORLD packet. An operator (me) scored what survived, and the model never graded its own continuation.</p>
+    <p class="kicker">first, the test</p>
+    <h2>What happened when I tested summaries against packets</h2>
+    <p>September 2026. I wrote my predictions down first, then ran five handoff trials on work this project actually needed. One trial, the third, I threw out: I had already settled its open question in the same session, so it could not prove anything either way. In the other four, a person scored the continuation. The model doing the work never scored its own.</p>
     <table>
       <tr><th>Handoff method</th><th>Critical evidence kept</th><th>Score</th></tr>
-      <tr><td>Plain summary, written by Agent A</td><td class="num">30%</td><td class="num">0.30</td></tr>
-      <tr><td>WORLD packet, committed to the ledger</td><td class="num">100%</td><td class="num">1.00</td></tr>
+      <tr><td>Summary written by Agent A</td><td class="num">30%</td><td class="num">0.30</td></tr>
+      <tr><td>WORLD packet, from the ledger</td><td class="num">100%</td><td class="num">1.00</td></tr>
     </table>
-    <p class="note">Honest limits: that run was scripted, one operator, small sample. It shows the failure mode, not a benchmark. The real two-model run is the next experiment, and the scoring rubric is in the repo. What is not in doubt is the mechanism below, which you can break yourself in about thirty seconds.</p>
+    <p class="note">Small numbers, and the operator was me, so read the 1.00 the way you would read any founder-run test. What survives the caveats is narrower and, I think, more useful: the summary dropped evidence the packet kept, and it dropped the pieces that turned out to matter two steps later. The rubric and the trial notes, including the thrown-out one, are in the research folder of the repo.</p>
   </section>
 
   <section>
-    <p class="kicker">The demo — four steps, no server</p>
-    <h2>Hand a job from one agent to another</h2>
-    <p class="small">The work sample is a diligence task, the kind of job these agents actually get handed. Edit anything. The ledger on the right is the same structure the Python system writes: numbered entries, each one stamped with the SHA-256 hash of the entry before it.</p>
+    <p class="kicker">the demo</p>
+    <h2>Try a handoff</h2>
+    <p class="small">The job below is a diligence memo. It is invented, but the shape is not: a decision taken on a Tuesday, the letter it rests on, a rule the next person may not break, and work still open. Change any of the text. The table on the right fills in as entries are committed.</p>
 
     <div class="grid">
       <div>
         <div class="step" id="stepA">
-          <h3><span class="no">01</span> Agent A commits its work</h3>
-          <p>Agent A is mid-diligence. Before it stops, it commits what it knows, not a recap, the record itself.</p>
+          <h3><span class="no">01</span> Agent A writes it down before it stops</h3>
+          <p>Not a recap written at the end. The record itself, entry by entry, while the work is happening.</p>
           <label>The job</label>
           <input type="text" id="objective" value="Write the investment memo on two data-center sites for Friday's committee">
           <label>A decision, committed</label>
           <input type="text" id="decision" value="Reject Site B: its power delivery slips to Q3 2028">
           <label>The evidence for it</label>
           <textarea id="evidence">Utility letter, Nov 12: Site B is #41 in the interconnect queue, energization estimated Q3 2028. Site A is #9, estimated Q1 2027.</textarea>
-          <label>A constraint that binds whoever continues</label>
+          <label>A rule for whoever continues</label>
           <input type="text" id="constraint" value="Recommend no site without a signed utility letter on file">
           <label>Work still open</label>
           <input type="text" id="task" value="Get Site A's executed interconnect agreement and confirm the 200 MW figure">
@@ -151,26 +144,26 @@
         </div>
 
         <div class="step" id="stepB">
-          <h3><span class="no">02</span> Agent A is gone</h3>
-          <p>The session ends, the context window is wiped, the model is swapped. This is the normal life of an agent, not an edge case.</p>
+          <h3><span class="no">02</span> Agent A closes the laptop</h3>
+          <p>Session over, context gone. In production this happens because a chat ended, a run timed out, or someone switched models mid-task. Here it happens because you press the button.</p>
           <button id="leaveBtn" class="ghost" disabled>Wipe Agent A</button>
           <p class="status" id="leaveMsg">Agent A is still here.</p>
         </div>
 
         <div class="step" id="stepC">
-          <h3><span class="no">03</span> Agent B resumes from the packet</h3>
-          <p>Agent B never saw step 01. It gets the ledger and nothing else, verifies the chain, and states what it can safely continue.</p>
-          <button id="resumeBtn" disabled>Resume as Agent B</button>
+          <h3><span class="no">03</span> A second agent reads the ledger</h3>
+          <p>It has not seen step 01. It gets the entries, checks the hashes, and says what it can continue.</p>
+          <button id="resumeBtn" disabled>Read the ledger as Agent B</button>
           <div id="packet"></div>
           <p class="status" id="quiz"></p>
         </div>
 
         <div class="step" id="stepD">
-          <h3><span class="no">04</span> Now try to falsify the record</h3>
-          <p>Change history quietly, the way a bad handoff does by accident and a bad actor does on purpose. Then ask WORLD to verify.</p>
-          <button id="tamperBtn" class="warn" disabled>Quietly flip the decision</button>
-          <button id="verifyBtn" class="ghost" disabled>Verify the chain</button>
-          <button id="restoreBtn" class="ghost" disabled>Restore the original</button>
+          <h3><span class="no">04</span> Change an entry and see what happens</h3>
+          <p>Flip the decision, the way a sloppy summary flips one by accident. Then verify.</p>
+          <button id="tamperBtn" class="warn" disabled>Flip the decision</button>
+          <button id="verifyBtn" class="ghost" disabled>Verify</button>
+          <button id="restoreBtn" class="ghost" disabled>Put it back</button>
           <p class="status" id="verifyMsg">Commit something first, then try it.</p>
         </div>
       </div>
@@ -180,30 +173,42 @@
           <span class="t">Ledger</span>
           <span class="c" id="ledgerCount">0 entries</span>
         </div>
-        <div id="ledgerEmpty" class="ledger-empty">Empty. What Agent A commits will appear here, entry by entry, with its hash.</div>
+        <div id="ledgerEmpty" class="ledger-empty">Empty so far. Committed entries show up here with their hashes.</div>
         <table class="ledger" id="ledgerTable" style="display:none">
           <thead><tr><th>#</th><th>Kind</th><th>Entry</th><th>Hash</th></tr></thead>
           <tbody id="ledgerBody"></tbody>
         </table>
-        <p class="note">Each hash is computed in your browser from the previous hash, the entry kind, and the entry text. Change any character anywhere and every check downstream of it fails. That property, not trust in the agent, is what Agent B relies on.</p>
+        <p class="note">Hashes are SHA-256, computed in this tab from three things: the hash before it, the kind of entry, and the text. The Python version does the same job server-side. Change one character in one entry and the check fails at that entry, which is the part Agent B actually depends on.</p>
       </div>
     </div>
+  </section>
+
+  <section>
+    <p class="kicker">warts</p>
+    <h2>Known issues</h2>
+    <ul class="issues">
+      <li>This page keeps the ledger in your browser's local storage. Clear site data and it is gone. The server version writes to disk and survives a restart.</li>
+      <li>The rule entry (the constraint) is stored here but not enforced. Enforcement is in the Python constraint engine. Porting it to this page is on the list, below two server bugs.</li>
+      <li>The demo hashes a simplified entry format, so the bytes differ from the server's. The chain property is the same. The bytes are not.</li>
+      <li>On a phone the ledger drops below the form instead of sitting beside it. Known. Fix pending.</li>
+    </ul>
   </section>
 
   <footer>
     <div class="cols">
       <div>
-        <h4>What this page is</h4>
-        <p>A faithful miniature. Your browser performs the same operations the real WORLD performs: commit entries, chain them by hash, destroy the first agent's context, rebuild state from the saved entries alone, and refuse a tampered record. It runs entirely on this page. Nothing you type is sent anywhere or stored outside your browser.</p>
-        <h4>What it is not</h4>
-        <p>Not the product. The real WORLD is a Python/FastAPI service with a constraint engine, per-actor permissions in progress, and a test suite of 622 tests. The demo simplifies the packet format for readability.</p>
+        <h4>what this page is</h4>
+        <p>One HTML file. No build step, nothing sent to a server, nothing tracked. It does the same four operations the real system does: commit, chain, wipe, resume.</p>
+        <h4>what it is not</h4>
+        <p>The product. The product is the Python service in the repo (app.py, the world package, an API, a constraint engine) with 622 tests passing as of Dec 3, 2026.</p>
       </div>
       <div>
-        <h4>The code</h4>
-        <p><a href="https://github.com/RosarioM123/world-workstate-infrastructure">github.com/RosarioM123/world-workstate-infrastructure</a><br>
-        MIT licensed. Issues and criticism welcome; the fastest way to change my mind is a failing case.</p>
-        <h4>Colophon</h4>
-        <p>One HTML file. No framework, no build step, no tracking. Hashes by the Web Crypto API. Set in Georgia and the system sans. Last updated Dec 3, 2026, New York.</p>
+        <h4>the code</h4>
+        <p><a href="https://github.com/RosarioM123/world-workstate-infrastructure">github.com/RosarioM123/world-workstate-infrastructure</a></p>
+        <p>If you find a case where the chain verifies and the record is still wrong, open an issue. That is the bug I care about.</p>
+        <h4>changelog</h4>
+        <p>Dec 3, 2026: this rewrite. The Nov 30 version read like a template, so the example job was replaced, the ledger put on screen, and the test results moved onto the page where they belong.<br>
+        Nov 30, 2026: first public version.</p>
       </div>
     </div>
   </footer>
@@ -213,8 +218,8 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const storeKey = "world-demo-state-v2";
-let state = null;       // { objective, entries: [{kind, text, hash}] }
+const storeKey = "world-demo-state-v3";
+let state = null;
 let tampered = false;
 let backup = null;
 
@@ -245,7 +250,7 @@ async function verifyChain(s) {
   for (let i = 0; i < s.entries.length; i++) {
     const e = s.entries[i];
     const h = await sha256(prev + "|" + e.kind + "|" + e.text);
-    if (h !== e.hash) return i;   // index of first broken entry
+    if (h !== e.hash) return i;
     prev = e.hash;
   }
   return -1;
@@ -301,7 +306,7 @@ $("saveBtn").addEventListener("click", async () => {
   $("resumeBtn").disabled = true;
   $("packet").innerHTML = "";
   $("quiz").innerHTML = "";
-  $("verifyMsg").textContent = "Committed. Wipe Agent A, or skip to step 04 and try falsifying the record.";
+  $("verifyMsg").textContent = "Committed. Wipe Agent A next, or skip to step 04.";
 });
 
 $("leaveBtn").addEventListener("click", () => {
@@ -309,7 +314,7 @@ $("leaveBtn").addEventListener("click", () => {
   $("objective").value = ""; $("decision").value = ""; $("evidence").value = "";
   $("constraint").value = ""; $("task").value = "";
   $("extraList").innerHTML = "";
-  $("leaveMsg").innerHTML = "<span class='bad'>Agent A is gone and remembers nothing.</span> The ledger on the right is all that survives.";
+  $("leaveMsg").innerHTML = "<span class='bad'>Agent A is wiped.</span> The form is empty. The ledger, on the right, is not.";
   $("resumeBtn").disabled = false;
 });
 
@@ -318,17 +323,17 @@ $("resumeBtn").addEventListener("click", async () => {
   const broken = await verifyChain(state);
   const pick = kind => state.entries.filter(e => e.kind === kind).map(e => e.text);
   const ok = broken === -1;
-  $("packet").innerHTML = "<div class='packet'><strong>Agent B, reading the packet</strong>" +
+  $("packet").innerHTML = "<div class='packet'><strong>What Agent B has to work with</strong>" +
     "Job: " + escapeHtml(state.objective) + "<br>" +
     "Decisions: " + pick("decision").map(escapeHtml).join("; ") + "<br>" +
     "Evidence: " + pick("evidence").map(escapeHtml).join("; ") + "<br>" +
-    "Constraint: " + pick("constraint").map(escapeHtml).join("; ") + "<br>" +
+    "Rule: " + pick("constraint").map(escapeHtml).join("; ") + "<br>" +
     "Open work: " + pick("task").map(escapeHtml).join("; ") + "<br>" +
-    "Chain check: " + (ok ? "<span class='ok'>intact, every hash matches</span>"
-                          : "<span class='bad'>broken at entry " + (broken + 1) + "</span>") + "</div>";
+    "Chain: " + (ok ? "<span class='ok'>verified, all hashes match</span>"
+                    : "<span class='bad'>breaks at entry " + (broken + 1) + "</span>") + "</div>";
   $("quiz").innerHTML = ok
-    ? "<span class='ok'>Agent B can continue the memo now.</span> No access to Agent A, its chat, or its model required."
-    : "<span class='bad'>Agent B refuses.</span> The record was altered after commit, so nothing in it can be trusted. That refusal is the feature.";
+    ? "<span class='ok'>That is enough to finish the memo.</span> Agent B never met Agent A and does not need to."
+    : "<span class='bad'>Agent B stops.</span> One entry does not check out, and there is no way to tell how much else was touched, so it uses none of it.";
   renderLedger(broken);
 });
 
@@ -336,22 +341,21 @@ $("tamperBtn").addEventListener("click", () => {
   if (!state || tampered) return;
   const e = state.entries.find(x => x.kind === "decision");
   if (!e) return;
-  e.text = e.text.indexOf("Reject") === 0 ? e.text.replace("Reject", "Approve") : e.text + " (quietly edited)";
+  e.text = e.text.indexOf("Reject") === 0 ? e.text.replace("Reject", "Approve") : e.text + " (edited later)";
   tampered = true;
   persist();
   renderLedger(-1);
-  $("verifyMsg").innerHTML = "Done. The decision in the ledger now says the opposite of what Agent A committed. WORLD has not checked yet. Press <strong>Verify the chain</strong>.";
+  $("verifyMsg").innerHTML = "The decision now reads the opposite of what was committed. Nobody has checked yet. Press <strong>Verify</strong>.";
 });
 
 $("verifyBtn").addEventListener("click", async () => {
   if (!state) return;
   const broken = await verifyChain(state);
   if (broken === -1) {
-    $("verifyMsg").innerHTML = "<span class='ok'>Chain intact.</span> Every entry matches its hash, and every hash matches the one before it.";
+    $("verifyMsg").innerHTML = "<span class='ok'>Verified.</span> Every entry matches its hash, and each hash matches the one before it.";
     renderLedger(-1);
   } else {
-    $("verifyMsg").innerHTML = "<span class='bad'>Caught.</span> Entry " + (broken + 1) +
-      " does not match its hash. The record was changed after it was committed, and WORLD can point at exactly where.";
+    $("verifyMsg").innerHTML = "<span class='bad'>Entry " + (broken + 1) + " does not match its hash.</span> It was changed after the fact. The red row in the ledger is where the chain breaks.";
     $("restoreBtn").disabled = false;
     renderLedger(broken);
   }
@@ -363,7 +367,7 @@ $("restoreBtn").addEventListener("click", () => {
   tampered = false;
   persist();
   renderLedger(-1);
-  $("verifyMsg").innerHTML = "<span class='ok'>Restored.</span> The original entries are back and the chain verifies.";
+  $("verifyMsg").innerHTML = "<span class='ok'>Put back.</span> The committed entries are restored and the chain verifies.";
   $("restoreBtn").disabled = true;
 });
 
