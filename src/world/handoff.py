@@ -648,6 +648,8 @@ def project_state(state: AgentState) -> AgentState:
     state to save back (compacted entries intentionally fail
     :func:`validate_state`'s evidence-link rule).
     """
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     from copy import deepcopy
 
     decisions: list[Decision] = []
@@ -730,6 +732,10 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
 
     Raises KeyError if no committed snapshot contains the decision.
     """
+    if not isinstance(decision_id, str):
+        raise TypeError(
+            f"decision_id must be a string, got {type(decision_id).__name__}"
+        )
     w = _coerce_world(world)
     entries: list[dict[str, Any]] = []
     last_key: tuple[Any, ...] | None = None

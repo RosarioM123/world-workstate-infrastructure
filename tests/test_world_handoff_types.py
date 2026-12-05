@@ -15,6 +15,8 @@ from world.handoff import (
     Decision,
     Evidence,
     Task,
+    project_state,
+    revision_chain,
     validate_state,
 )
 
@@ -116,3 +118,18 @@ def test_validate_state_rejects_non_agent_state():
         validate_state(None)
     with pytest.raises(TypeError, match="state must be an AgentState"):
         validate_state({"objective": "x"})
+
+
+def test_project_state_rejects_non_agent_state():
+    with pytest.raises(TypeError, match="state must be an AgentState"):
+        project_state(None)
+    with pytest.raises(TypeError, match="state must be an AgentState"):
+        project_state({"objective": "x"})
+
+
+def test_revision_chain_rejects_non_string_decision_id(tmp_path):
+    from world import World
+
+    w = World("rc", dir=str(tmp_path))
+    with pytest.raises(TypeError, match="decision_id must be a string"):
+        revision_chain(w, 3)
