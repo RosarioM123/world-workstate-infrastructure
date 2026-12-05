@@ -11,6 +11,10 @@ unintended actions.
 Probed gap (2026-12-03, before the fix): a null checkpoint name
 500s the checkpoint route and silently re-commits the tip on the
 resume route.
+
+Probed gap (2026-12-05, before the fix): malformed query and path
+params return FastAPI's default {"detail": [...]} 422 shape instead
+of the app's {"error": ..., "detail": ...} contract.
 """
 
 import logging
@@ -282,3 +286,38 @@ def test_null_resume_name_is_400_and_appends_nothing(store):
     w = World("srv", dir=store)
     assert w.version == 1
     assert len(w.history()) == 1
+
+
+# --- Gap G: validation errors use FastAPI's default 422 shape --------------
+
+
+def test_malformed_query_params_are_422_in_app_error_shape(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    for path, needle in (
+        ("/v1/state?version=abc", "version"),
+        ("/v1/history?limit=abc", "limit"),
+    ):
+        r = c.get(path)
+        assert r.status_code == 422
+        body = r.json()
+        assert body["error"] == "bad_request"
+        assert isinstance(body["detail"], str)
+        assert needle in body["detail"]
+
+
+def test_malformed_proposal_seq_is_422_in_app_error_shape(store):
+    c = _open_client(store)
+    r = c.get("/v1/proposals/abc")
+    assert r.status_code == 422
+    body = r.json()
+    assert body["error"] == "bad_request"
+    assert "seq" in body["detail"]
+
+
+def test_valid_query_params_unchanged(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    assert c.get("/v1/state?version=1").status_code == 200
+    assert c.get("/v1/history?limit=1").status_code == 200
+    assert c.get("/v1/proposals/1").status_code == 200

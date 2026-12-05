@@ -19,7 +19,9 @@ a 500; read routes have their own per-IP rate budget
 (``read_limit_per_min``, default 300; ``/health`` is exempt as a
 liveness probe); a negative history ``limit`` is a 400; a null
 checkpoint ``name`` is a 400, not a 500 on checkpoint or a silent
-re-commit of the tip on resume; and every
+re-commit of the tip on resume; malformed query and path params
+are 422s in the app's ``{"error": ..., "detail": ...}`` shape, not
+FastAPI's default detail list; and every
 401 and 429 is logged with the client IP and route path, because
 the verdict log records proposals only and denials would otherwise
 leave no trace.
@@ -44,6 +46,7 @@ from collections import deque
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .core import ConflictError, Invariant, InvariantViolation, World
@@ -120,6 +123,26 @@ def create_app(
 ) -> FastAPI:
     work = World(name, dir=dir, invariants=invariants)
     app = FastAPI(title="world", version="0.2.0")
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # FastAPI's default 422 body is {"detail": [...]}; the rest of
+        # this API answers {"error": ..., "detail": ...}, so malformed
+        # query and path params use the same shape (Prompt 8). The
+        # status stays 422; only the body unifies. Invariant
+        # rejections are explicit JSONResponse returns, not raised
+        # validation errors, so their {"status": "REJECTED"} shape is
+        # unaffected.
+        detail = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
+            for err in exc.errors()
+        )
+        return JSONResponse(
+            status_code=422,
+            content={"error": "bad_request", "detail": detail},
+        )
 
     if api_key:
         log.info("API-key gate enabled for world %r", name)
