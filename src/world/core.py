@@ -557,6 +557,14 @@ class World:
         :class:`InvariantViolation` (with ``.seq`` set); earlier items in
         the batch stay committed, matching sequential :meth:`update` calls.
         """
+        _validate_write_metadata(
+            actor=actor,
+            note=note,
+            expected_version=expected_version,
+            idempotency_key=None,
+        )
+        if isinstance(idempotency_keys, (str, bytes)):
+            raise TypeError("idempotency_keys must not be a string or bytes")
         items = list(states)
         keys = (
             list(idempotency_keys)
@@ -567,6 +575,8 @@ class World:
             raise ValueError(
                 f"idempotency_keys length {len(keys)} != states length {len(items)}"
             )
+        for key in keys:
+            _require_optional_str(key, "idempotency_key")
         validated: list[tuple[dict[str, Any], str]] = []
         for state in items:
             if not isinstance(state, dict):

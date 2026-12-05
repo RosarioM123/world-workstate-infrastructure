@@ -80,3 +80,28 @@ def test_update_idempotency_key_rejects_non_string_types(world, bad_key):
     with pytest.raises(TypeError, match="idempotency_key must be a string or None"):
         world.update({"field": 2}, idempotency_key=bad_key)
     assert world.version == 1
+
+
+def test_update_many_rejects_bad_actor_before_appending(world):
+    with pytest.raises(TypeError, match="actor must be a string or None"):
+        world.update_many([{"field": 2}], actor=3)
+    assert world.version == 1
+
+
+def test_update_many_rejects_bad_expected_version_before_appending(world):
+    with pytest.raises(TypeError, match="expected_version must be an integer"):
+        world.update_many([{"field": 2}], expected_version="1")
+    assert world.version == 1
+
+
+@pytest.mark.parametrize("bad_key", [3, True, b"retry-1"])
+def test_update_many_rejects_non_string_idempotency_keys(world, bad_key):
+    with pytest.raises(TypeError, match="idempotency_key must be a string or None"):
+        world.update_many([{"field": 2}], idempotency_keys=[bad_key])
+    assert world.version == 1
+
+
+def test_update_many_rejects_a_bare_string_as_idempotency_keys(world):
+    with pytest.raises(TypeError, match="idempotency_keys must not be a string"):
+        world.update_many([{"field": 2}, {"field": 3}], idempotency_keys="ab")
+    assert world.version == 1
