@@ -43,10 +43,12 @@ test = [
     "fastapi==0.141.1",
 ]
 
-# src layout: the kernel lives in src/world_engine/ (core/engine.py,
-# ingestion/transcript.py, api/main.py). Thin shims at the repo root keep
-# the old flat entry points (engine.py, import_transcript.py, app.py) working.
-# The synthetic Rotterdam weather/port demo moved to
+# src layout: the kernel is src/world/ (the persistent work-state
+# primitive: core.py, handoff.py, server.py, cli.py). src/world_engine/
+# is the legacy deterministic-engine demo and src/world_sdk/ its SDK;
+# both are kept working but are not the kernel. Thin shims at the repo
+# root keep the old flat entry points (engine.py, import_transcript.py,
+# app.py) working. The synthetic Rotterdam weather/port demo moved to
 # examples/synthetic-logistics-demo/ and is not part of the package.
 [tool.setuptools.packages.find]
 where = ["src"]
