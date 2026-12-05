@@ -323,10 +323,22 @@ class World:
         dir: str | Path | None = None,
         invariants: list[Invariant] | tuple[Invariant, ...] | None = None,
     ) -> None:
+        _require_str(name, "name")
         if not _NAME_RE.fullmatch(name):
             raise ValueError(
                 f"invalid world name {name!r}: use letters, digits, '-' and '_'"
             )
+        if invariants is not None:
+            if not isinstance(invariants, (list, tuple)):
+                raise TypeError(
+                    "invariants must be a list or tuple of callables, "
+                    f"got {type(invariants).__name__}"
+                )
+            for inv in invariants:
+                if not callable(inv):
+                    raise TypeError(
+                        f"invariant must be callable, got {type(inv).__name__}"
+                    )
         self._name = name
         if dir is None:
             dir = os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))

@@ -264,3 +264,26 @@ def test_redaction_paths_reject_non_string_fields(tmp_path, bad_field):
         w.redact_field(bad_field, master)
     with pytest.raises(TypeError, match="field must be a string"):
         w.redaction_status(1, bad_field)
+
+
+def test_world_constructor_rejects_non_string_name(tmp_path):
+    for bad in (3, None, b"world"):
+        with pytest.raises(TypeError, match="name must be a string"):
+            World(bad, dir=str(tmp_path))
+
+
+def test_world_constructor_rejects_non_callable_invariants(tmp_path):
+    from world.invariants import no_negative
+
+    with pytest.raises(TypeError, match="invariant must be callable"):
+        World("ok", dir=str(tmp_path), invariants=[no_negative("x"), 3])
+    assert not (tmp_path / "ok.db").exists()
+
+
+def test_world_constructor_rejects_bare_invariant_and_string(tmp_path):
+    from world.invariants import no_negative
+
+    with pytest.raises(TypeError, match="invariants must be a list or tuple"):
+        World("ok", dir=str(tmp_path), invariants=no_negative("x"))
+    with pytest.raises(TypeError, match="invariants must be a list or tuple"):
+        World("ok", dir=str(tmp_path), invariants="no_negative")
