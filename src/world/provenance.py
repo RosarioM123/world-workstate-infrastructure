@@ -106,6 +106,18 @@ _HUMAN_APPROVAL_NOTE = (
 )
 
 
+def _require_str_arg(value: Any, name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    return value
+
+
+def _require_version_arg(value: Any, name: str = "version") -> int | None:
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+        raise TypeError(f"{name} must be an int or None, got {type(value).__name__}")
+    return value
+
+
 def _coerce_world(world: World | str) -> World:
     return world if isinstance(world, World) else World(world)
 
@@ -162,6 +174,7 @@ def reconstruct_provenance(
     With ``version=``, the derivation stops at that committed
     version, so a pinned version reproduces its own provenance.
     """
+    _require_version_arg(version)
     w = _coerce_world(world)
     provenance: dict[str, dict[str, dict[str, Any]]] = {
         "decisions": {},
@@ -206,6 +219,8 @@ def classify_evidence(evidence: Evidence) -> str:
     not enforce a kind enum, which is Rosario's open decision
     (proposal section 8.4).
     """
+    if not isinstance(evidence, Evidence):
+        raise TypeError(f"evidence must be an Evidence, got {type(evidence).__name__}")
     kind = evidence.kind.strip().lower().replace(" ", "_").replace("-", "_")
     if kind in SOURCE_FACT_KINDS:
         return "source_fact"
@@ -263,6 +278,8 @@ def explain_decision(
     marker, and the note says so. Raises KeyError for an unknown
     decision id.
     """
+    _require_str_arg(decision_id, "decision_id")
+    _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
     decision: Decision | None = None
@@ -329,6 +346,8 @@ def evidence_for_assumption(
     version where the assumption first carried that validation link.
     Raises KeyError for an unknown assumption id.
     """
+    _require_str_arg(assumption_id, "assumption_id")
+    _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
     assumption: Assumption | None = None
@@ -378,6 +397,8 @@ def decisions_for_evidence(
     in the state at that version whose evidence links include the
     id, in listed order. An empty list means nothing depends on it.
     """
+    _require_str_arg(evidence_id, "evidence_id")
+    _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
     return [d.to_dict() for d in state.decisions if evidence_id in d.evidence_ids]
@@ -393,6 +414,8 @@ def decisions_for_source(
     substring: two sources that merely mention each other are
     different sources.
     """
+    _require_str_arg(source, "source")
+    _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
     linked = {e.id for e in state.evidence if e.id and e.source == source}
@@ -417,6 +440,10 @@ def state_diff(
     when ``from_version`` is after ``to_version``, and KeyError
     for an unknown or non-committed version.
     """
+    _require_version_arg(from_version, "from_version")
+    _require_version_arg(to_version, "to_version")
+    if from_version is None or to_version is None:
+        raise TypeError("state_diff versions must be ints, got None")
     if from_version > to_version:
         raise ValueError(
             f"from_version {from_version} is after to_version {to_version}"
@@ -490,6 +517,7 @@ def unsupported_conclusions(
     list means every live decision is backed by evidence present in
     the state.
     """
+    _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
     out: list[dict[str, Any]] = []
