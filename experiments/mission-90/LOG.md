@@ -2085,3 +2085,35 @@ first post-change full run is recorded; it did not reproduce.
 Open decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).
 Whether the next CI run on the new main tip goes green is
 reported in PROMPT_SEQUENCE_LOG.md after the push.
+
+## Day 24b - 2026-12-05 (Prompt 8 continuation, mega session)
+
+Rosario asked for a big-progress day. One subagent session on
+branch `mission/day-24b-mega` landed 26 commits (25 code and test
+slices plus bookkeeping), each a real test-first improvement, no
+filler, all pushed to GitHub main the same day in three batches.
+Suite 627 to 827.
+
+Slices: core lookup and write argument validation; HMAC and
+Ed25519 key validation (no more silent `bytes(n)` zero keys);
+field encryption, decryption, and redaction input validation;
+World constructor validation; invariant factory validation;
+handoff dataclass validation replacing `str()` coercion (Task,
+Decision, Evidence, Assumption, AgentState, validate_state,
+project_state, revision_chain); provenance query validation;
+research pilot entry-point validation; `create_app`
+configuration validation; CLI numeric arguments at parse time;
+transcript producer validation; `fieldcrypto.decrypt`
+DecryptionError for non-dict envelopes; direct fieldcrypto
+tests; Ed25519 against the RFC 8032 vector.
+
+Flake resolved: `test_encrypt_decrypt_roundtrip` asserted the
+unquoted substring "123" never appears in stored payment JSON;
+it occurs by chance in random hex fingerprints and base64
+ciphertext (3 of 300 measured roundtrips, about 1%). The check
+now uses the quoted JSON string form. 40 consecutive runs pass.
+
+Gated items untouched: per-actor RBAC (ADR 0006), auth on read
+routes, whole-world deletion, D-8 exports, Prompt 3 section 8,
+Prompt 4 real run. Open decisions unchanged (H-1, L-1/L-2/L-3,
+D-7/D-8, L-6/F3b).

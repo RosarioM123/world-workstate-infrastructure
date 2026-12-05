@@ -340,6 +340,27 @@ semantics. None of these is claimed as done.
 
 ---
 
+### Type-validation hardening (Prompt 8 continuation, 2026-12-05)
+
+Day 24b extended the abuse-surface probing from the HTTP routes to
+every public entry point. The recurring failure mode was silent
+coercion: Python happily turns `bytes(32)` into an all-zero key,
+iterates a bare string character by character where a list of ids
+belongs, and `str()`-coerces a malformed handoff packet into a
+different packet. Each of these is now a `TypeError` raised before
+any state is written, at the layer that owns the argument: core
+lookup and write arguments, signing and field-encryption keys,
+decryption and redaction inputs, the `World` constructor, the
+invariant factories, the handoff dataclasses and their
+`from_dict` parsers, the provenance and research query functions,
+`create_app` configuration (a string rate limit previously turned
+every request into a 500), CLI numeric arguments at parse time,
+and the transcript producer. `fieldcrypto.decrypt` also now
+raises its documented `DecryptionError` for a non-dict envelope
+instead of leaking an `AttributeError`. The gated items are
+unchanged: per-actor RBAC, auth on read routes, and whole-world
+deletion still wait on Rosario's decision.
+
 ## Part B: legacy `world_engine` (pre-primitive engine)
 
 *The following predates the `src/world` primitive and describes the

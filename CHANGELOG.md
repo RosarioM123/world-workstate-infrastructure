@@ -7,6 +7,39 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 8 continuation: type-validation hardening across the
+  whole public surface (2026-12-05, Mission Day 24b mega session,
+  26 commits, suite 627 to 827). The Days 20 to 24 probing pattern
+  (wrong types, nulls, oversized values at every entry point) was
+  extended from the HTTP routes to every layer, one gap per commit,
+  each test-first: core primitives validate version, history-limit,
+  checkpoint, blame, and Merkle lookup arguments and reject
+  silently coerced write metadata, HMAC and Ed25519 keys, and field
+  encryption, decryption, and redaction inputs (an int key used to
+  become an all-zero key via `bytes(n)`); the `World` constructor
+  validates its name and invariants before opening storage; the
+  invariant factories validate path arguments, the lock key, and
+  `all_of` members at construction; the handoff dataclasses
+  (`Task`, `Decision`, `Evidence`, `Assumption`, `AgentState`)
+  validate field types instead of `str()`-coercing malformed
+  packets, and `validate_state`, `project_state`, and
+  `revision_chain` check their inputs; the provenance and research
+  entry points validate ids, versions, and builder arguments (a
+  bare string `valuation` used to unpack into a one-letter claim
+  and source); `create_app` validates its rate-limit, body-cap,
+  API-key, and actor configuration at startup (a string rate limit
+  used to 500 every request); the CLI validates its numeric
+  arguments (port range, non-negative limits, positive caps) at
+  parse time; the transcript producer validates its arguments.
+  Also fixed: `fieldcrypto.decrypt` now raises `DecryptionError`
+  for a non-dict envelope instead of `AttributeError`, and the
+  recorded `test_encrypt_decrypt_roundtrip` flake is fixed with
+  its cause measured (the unquoted substring `"123"` appears by
+  chance in random hex key fingerprints and base64 ciphertext,
+  3 hits in 300 trials, about 1% of runs; the plaintext check now
+  uses the quoted JSON string form). New direct module tests pin
+  the fieldcrypto envelope contract and verify the pure-Python
+  Ed25519 implementation against the RFC 8032 test vector.
 - Soak timing gate is non-gating (2026-12-05, Mission Day 24,
   audit T-1, approved by Rosario Dec 4). The soak test still
   measures per-update CPU time at a 2k-row and a 20k-row chain,

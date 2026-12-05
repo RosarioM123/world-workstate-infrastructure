@@ -4,17 +4,21 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-05** (Mission Day 24, Prompt 8). **Version:** 0.1.0.
+**Updated 2026-12-05** (Mission Day 24b mega session, Prompt 8
+continuation). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 627 passing, 0 failing (full suite run locally
-2026-12-05, Python 3.12.3, on the Prompt 8 branch tree; the
-Prompt 8 fourth slice added 3 tests: malformed query and path
-params return 422 in the app error shape; the T-1 fix added 2
-tests pinning the soak timing-report helper, and made the soak
-timing thresholds non-gating so a loaded shared-CPU CI host can
-no longer turn the suite red).
+**Tests:** 827 passing, 0 failing (full suite run locally
+2026-12-05, Python 3.12.3; Day 24b added 200 tests: type
+validation at every public entry point (core primitives, signing
+and encryption inputs, World constructor, invariant factories,
+handoff dataclasses, provenance and research queries, server
+configuration, CLI numeric arguments, transcript producer), the
+encrypt-roundtrip flake fix with its cause measured, and direct
+fieldcrypto and Ed25519 module tests including the RFC 8032
+vector. Day 24 added the 422 error-shape slice and the T-1 soak
+timing fix).
 **Model checker:** 1,220,255 states explored (three
 configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
