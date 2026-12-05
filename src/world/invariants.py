@@ -224,6 +224,10 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
     list), so every lock change is itself audited. Missing paths and a
     missing/non-list lock key are ignored.
     """
+    if not isinstance(lock_key, str):
+        raise TypeError(f"lock_key must be a string, got {type(lock_key).__name__}")
+    if not lock_key:
+        raise ValueError("lock_key must not be empty")
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         locked = old.get(lock_key, [])
@@ -262,6 +266,9 @@ def all_of(*invs: Invariant) -> Invariant:
     exception other than ``InvariantViolation``) propagates, matching
     engine behavior.
     """
+    for inv in invs:
+        if not callable(inv):
+            raise TypeError(f"invariant must be callable, got {type(inv).__name__}")
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         reasons: list[str] = []
