@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import random
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -47,6 +48,18 @@ WORKER = os.path.join(os.path.dirname(__file__), "worker.py")
 def run_round(seed: int, payload_kb: int = 256, delay: tuple = (0.15, 0.5)) -> dict:
     rng = random.Random(seed)
     d = tempfile.mkdtemp(prefix="crash-")
+    try:
+        return _run_round_in(seed, rng, d, payload_kb, delay)
+    finally:
+        # The round's database holds 256KB-payload rows; leaving it
+        # behind filled a small /tmp after a few suite runs, and the
+        # resulting disk-full failures masqueraded as code failures
+        # (measured 2026-12-05). A failed round reproduces from its
+        # seed, so the directory is not needed as evidence.
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _run_round_in(seed: int, rng: random.Random, d: str, payload_kb: int, delay: tuple) -> dict:
     proc = subprocess.Popen(
         [sys.executable, WORKER, d, "victim", "100000", str(payload_kb)],
         stdout=subprocess.PIPE,

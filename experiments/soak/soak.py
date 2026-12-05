@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import resource
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -53,6 +54,17 @@ def main() -> int:
     args = ap.parse_args()
 
     d = tempfile.mkdtemp(prefix="world-soak-")
+    try:
+        return _run(args, d)
+    finally:
+        # The soak database is the largest artifact the experiments
+        # produce (a full 1M-row chain); leaving it behind filled a
+        # small /tmp and later runs failed with disk-full errors.
+        # Results live in results.json, not in the temp dir.
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _run(args: argparse.Namespace, d: str) -> int:
     w = World("soak", dir=d)
     out: dict = {
         "machine": f"{platform.system()} / {platform.machine()} / "
