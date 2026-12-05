@@ -41,6 +41,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import sqlite3
 import time
 from collections import deque
 from typing import Any
@@ -147,6 +148,22 @@ def create_app(
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
     work = World(name, dir=dir, invariants=invariants)
     app = FastAPI(title="world", version="0.2.0")
+
+    @app.exception_handler(sqlite3.Error)
+    async def _storage_error_handler(
+        request: Request, exc: sqlite3.Error
+    ) -> JSONResponse:
+        # A storage failure mid-flight (directory removed, disk full)
+        # is a server fault, not a client error: answer 500 in the
+        # app error shape instead of FastAPI's bare plain-text 500,
+        # and log it in the app log so an operator can see it
+        # (Prompt 8). The detail is sqlite's own message; no state
+        # content is ever included.
+        log.error("storage error on %s: %s", request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={"error": "storage_error", "detail": str(exc)},
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(
