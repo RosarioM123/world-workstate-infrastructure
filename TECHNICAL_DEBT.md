@@ -325,3 +325,20 @@ chooses; "fix" means the work is unblocked.
   scenarios already covered were verified, not duplicated. The
   remaining Prompt 2 work is documentation-grade: none of this
   changes the open Day 1 items.
+
+## Addendum (Mission Day 24c, 2026-12-05, Prompt 8)
+
+- **L-9, L-10, L-13, T-14, D-10 CLOSED.** The world_engine
+  docstring names the real root shims (import_transcript.py,
+  world-import); the pyproject comment names `src/world/` as
+  the kernel; the demo tip key reads `WORLD_DEMO_TIP_KEY` with
+  the published constant as fallback (test-first); the
+  REPRODUCE.md section 7 clean-install claim was re-verified
+  end to end (fresh venv, install, smoke against
+  site-packages, SMOKE OK); the F5 verify RSS figure has a
+  canonical note in `experiments/prompt3/BENCHMARKS.md`
+  (0.8 MB, repeat 1.2 MB, 2026-11-05 rerun 1.1 MB; quote as
+  about 1 MB). Open debt items: 16 of the original 26. The
+  rest are gated or decision-bound (H-1, L-1, L-2, L-3, L-5,
+  L-7, L-8, L-6/F3b, D-7, D-8, L-11, T-10, T-11, T-13, L-4,
+  L-14; L-4 and L-14 share the legacy-direction decision).

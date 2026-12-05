@@ -2117,3 +2117,37 @@ Gated items untouched: per-actor RBAC (ADR 0006), auth on read
 routes, whole-world deletion, D-8 exports, Prompt 3 section 8,
 Prompt 4 real run. Open decisions unchanged (H-1, L-1/L-2/L-3,
 D-7/D-8, L-6/F3b).
+
+## Day 24c - 2026-12-05 evening (Prompt 8, new factors, mega session 2)
+
+Rosario asked for hard mode with new factors, not a repeat of
+the Day 24b coercion bench. One subagent session on branch
+`mission/day-24c-mega2` landed 14 commits on GitHub main the
+same day; suite 827 to 841. Full detail in the prompt-sequence
+log, Day 24c section. Summary by factor:
+
+Performance: benchmark yardstick built and recorded
+(experiments/perf/); redact_field went from one connection per
+row (0.55 s over 2000 rows) to a single streaming scan
+(0.008 s no-hit), regression-tested. Two measured no-gain
+candidates (incremental row hashing, blame duplicate-skip)
+were not implemented.
+
+Reliability: storage failures under a live server are now a
+logged, shaped 500 (storage_error) instead of a bare
+plain-text 500; file-copy backup and restore for the primitive
+is pinned by tests, including tamper detection on the copy.
+
+Observability: verify_report() names the first broken row
+(seq and mismatch kind); world verify prints it; REJECTED
+verdicts on both write routes are logged.
+
+Compatibility: no Python 3.13 hazard found in the source; the
+CI failure remains unconfirmed without job logs. The crash
+and soak drivers leaked their temp databases and filled a
+small /tmp until later runs failed with disk-full errors;
+both now clean up, with a regression test.
+
+Wrap-up: debt items L-9, L-10, L-13, T-14, D-10 closed
+(16 of the original 26 remain open, all gated or decisions).
+Gated items untouched; Prompt 9 not started.

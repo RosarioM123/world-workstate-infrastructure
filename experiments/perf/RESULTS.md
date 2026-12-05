@@ -31,3 +31,11 @@ single-connection streaming scan: 0.012 s with hits, 0.008 s no-hit.
 Join-then-encode (current) vs incremental `hashlib.update` per field
 on a 1.1 KB state: 2.96 vs 2.99 us per row over 3000 iterations. No
 measurable gain, so the simpler current implementation stays.
+
+## blame duplicate-skip probe (no change made)
+
+Worst-case blame over 3000 rows cost 0.022 s whether every state
+was distinct or the chain repeated one document 3000 times, so a
+shortcut that skips `json.loads` for byte-identical consecutive
+states would save little: row iteration, not parsing, dominates at
+this state size. Not implemented.

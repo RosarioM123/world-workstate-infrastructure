@@ -4,13 +4,19 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-05** (Mission Day 24b mega session, Prompt 8
-continuation). **Version:** 0.1.0.
+**Updated 2026-12-05** (Mission Day 24c evening mega session,
+Prompt 8 new factors: performance, reliability, observability,
+compatibility). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 827 passing, 0 failing (full suite run locally
-2026-12-05, Python 3.12.3; Day 24b added 200 tests: type
+**Tests:** 841 passing, 0 failing (full suite run locally
+2026-12-05, Python 3.12.3; Day 24c added 14 tests: the
+redact_field single-connection scan, shaped storage-error 500s
+on read and write routes, file-copy backup and restore,
+verify_report diagnostics, REJECTED-verdict logging, the
+crash-round temp-dir cleanup, and the demo tip-key env override.
+Day 24b added 200 tests: type
 validation at every public entry point (core primitives, signing
 and encryption inputs, World constructor, invariant factories,
 handoff dataclasses, provenance and research queries, server
@@ -26,9 +32,13 @@ the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
 (unpinned tool installs, a known weakness, see open items).
 **CI status note:** main was red Dec 3 to Dec 4 with one test job
 failing per run (failing Python version rotating); the soak timing
-gate was the prime suspect and is now non-gating. Whether the
-next CI run on the new main tip goes green is reported in the
-Day 24 entry of the prompt-sequence log after the push.
+gate was the prime suspect and is now non-gating. Day 24c
+investigated further (no Python 3.13 hazard found in the source;
+timing and concurrency suspects pass repeated local runs) and the
+failing CI test remains unconfirmed, because CI job logs are not
+reachable from the mission environment. The Day 24c entry of the
+prompt-sequence log records the CI status of the new main tip
+after the push.
 
 **Committed and pushed 2026-11-11:** Prompt 3 (below) and
 Experiment #003 were committed locally as `0dca725` (Experiment #003),

@@ -7,6 +7,38 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 8, new factors (2026-12-05, Mission Day 24c evening mega
+  session, suite 827 to 841). Performance: a core benchmark
+  yardstick (`experiments/perf/bench_core.py`, results recorded in
+  `experiments/perf/RESULTS.md`) and a measured `redact_field` fix:
+  the sweep opened one SQLite connection per row (0.55 s over
+  2000 rows, hit or miss) and now streams the states in a single
+  connection (0.008 s no-hit, 0.012 s with hits), semantics
+  unchanged, with a regression test pinning the connection count.
+  Reliability: the server answers storage failures (directory
+  removed, disk full) as a logged 500 in the app error shape
+  (`storage_error`) instead of FastAPI's bare plain-text 500, and
+  a new test file pins file-copy backup and restore for the
+  primitive (verify, checkpoints, escrowed keys, idempotency, and
+  chain continuation all survive the copy; a one-byte-corrupted
+  backup fails `verify()`). Observability: `verify_report()`
+  names the first broken row (`seq` plus `prev_hash mismatch` or
+  `hash mismatch`), `verify()` delegates to it, and `world verify`
+  prints the seq and reason; REJECTED verdicts on `/v1/update`
+  and `/v1/resume` are now logged, as denials already were.
+  Test-infrastructure reliability: the crash-consistency and soak
+  drivers delete their temp databases (they previously leaked
+  them; repeated runs filled a small /tmp and later disk-full
+  failures masqueraded as code failures). Debt register closures:
+  L-9 (world_engine docstring names the real root shims), L-10
+  (pyproject comment names `src/world` as the kernel), L-13 (demo
+  tip key reads `WORLD_DEMO_TIP_KEY`, constant as fallback),
+  T-14 (REPRODUCE.md clean-install claim re-verified 2026-12-05),
+  D-10 (canonical note for the F5 verify RSS figure). The Python
+  3.13 CI failure was investigated and remains unconfirmed: no
+  version hazard was found in the source and the timing and
+  concurrency suspects pass repeated local runs; see
+  `experiments/mission-90/LOG.md` Day 24c for the record.
 - Prompt 8 continuation: type-validation hardening across the
   whole public surface (2026-12-05, Mission Day 24b mega session,
   26 commits, suite 627 to 827). The Days 20 to 24 probing pattern
