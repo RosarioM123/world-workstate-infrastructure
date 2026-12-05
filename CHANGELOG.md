@@ -7,6 +7,26 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Soak timing gate is non-gating (2026-12-05, Mission Day 24,
+  audit T-1, approved by Rosario Dec 4). The soak test still
+  measures per-update CPU time at a 2k-row and a 20k-row chain,
+  but the three timing thresholds (5x scaling, 5x drift, 50 ms
+  absolute cap) now report as a `UserWarning` with the measured
+  numbers instead of failing the test, so a loaded shared-CPU CI
+  host can no longer turn the suite red. The version counts and
+  `verify()` remain the gating asserts. 2 new tests pin the
+  threshold-reporting helper. This closes the CI-red-since-Dec-3
+  prime suspect; the failing CI test itself was never confirmed
+  (CI job logs are not reachable from here).
+- Prompt 8 security and reliability, fourth slice (2026-12-05,
+  Mission Day 24). Malformed query and path params (`GET
+  /v1/state?version=abc`, `GET /v1/history?limit=abc`, `GET
+  /v1/proposals/abc`) used to return FastAPI's default
+  `{"detail": [...]}` 422 body while every app-raised error
+  answers `{"error": ..., "detail": ...}`. `create_app` now
+  registers a `RequestValidationError` handler returning 422 in
+  the app shape; the status stays 422 and invariant rejections
+  keep their `{"status": "REJECTED"}` shape. 3 new tests.
 - Prompt 8 security and reliability, third slice (2026-12-03,
   Mission Day 22). A null checkpoint name no longer 500s the
   checkpoint route or silently re-commits the tip on the resume

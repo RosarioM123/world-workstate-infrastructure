@@ -250,7 +250,10 @@ mistyped fields return 400; unauthenticated writes return 401
 unless explicitly allowed; a write body over `max_body_bytes`
 returns 413 `payload_too_large`; a body nested too deeply
 returns 400; a negative history `limit` returns 400; a null
-checkpoint `name` returns 400; reads over
+checkpoint `name` returns 400; a malformed query or path param
+(for example `version=abc`) returns 422 in the same
+`{"error": "bad_request", "detail": ...}` shape as every other
+client error; reads over
 `read_limit_per_min` return 429 with `Retry-After: 60`. Every
 401 and 429 is logged with the client IP and route path. Run with
 `world serve <name> [--host 127.0.0.1] [--port 8000]`.

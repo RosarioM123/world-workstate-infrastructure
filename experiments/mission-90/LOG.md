@@ -1995,3 +1995,93 @@ Prompt 3's proposed-only items still wait for Rosario's
 review. The real two-model run from Prompt 4 still needs
 credentials. Open decisions unchanged (H-1, L-1/L-2/L-3,
 D-7/D-8, L-6/F3b).
+
+## Day 24 - 2026-12-05 (Prompt 8, Phase 5, fourth slice; T-1 soak fix)
+
+**Branch:** `mission/day-24` (from local main `b62d657`).
+
+**Step 1:** working tree clean. Local main `b62d657` is Rosario's
+own Dec 4 commit rewriting the Pages demo page, the change Day 23
+stopped on; the stop condition is resolved by her commit, not by
+this run. Remote main tip `36b0a75` (the replay of `b62d657`).
+
+**Objectives:** (1) one-time priority approved Dec 4: make the
+soak timing assertions non-gating (audit T-1), the prime suspect
+for CI red on main since Dec 3 with the failing Python version
+rotating (3.13 on Dec 3 at `7fa51a2`, 3.11 on Dec 4 at `36b0a75`);
+the failing CI test itself is unconfirmed (CI job logs return
+403 from here). (2) Prompt 8 fourth slice: one error shape for
+malformed request params.
+
+**T-1 fix:** `tests/test_soak.py` keeps measuring per-update CPU
+time at a 2k-row and a 20k-row chain, but the three timing
+thresholds (5x scaling, 5x drift, 50 ms absolute cap) are now
+checked by `_timing_trips`, which returns trip messages, and the
+test reports the numbers as a `UserWarning` every run (visible
+in the pytest warnings summary and in CI logs) instead of
+asserting. The version counts (2,000 / 20,000 / 22,000) and
+`verify()` remain the gating asserts. Note: the wall-clock
+version was already replaced by CPU time in `23c6e80`; CPU time
+narrows the failure modes but does not remove them (a tiny warm
+p99 at 2k rows makes the 5x ratio trip on small absolute drift,
+and the 50 ms cap can trip on a slow shared CPU). The cost of
+the change is that an O(n) append regression now warns instead
+of failing; a future benchmark job can re-gate the thresholds.
+
+**Prompt 8 probe (2026-12-05, before the fix):** body shapes are
+already clean (a non-dict state, wrong-typed `expected_version`
+/ `note` / `actor`, empty / invalid / non-object bodies are all
+400s; null names are 400s; a negative history limit is 400).
+Malformed query and path params return FastAPI's default
+`{"detail": [...]}` 422 shape instead of the app's
+`{"error": ..., "detail": ...}` contract: `GET
+/v1/state?version=abc`, `GET /v1/history?limit=abc`, `GET
+/v1/proposals/abc`. The fix registers a `RequestValidationError`
+handler in `create_app` returning 422 with `{"error":
+"bad_request", "detail": "<loc>: <msg>; ..."}`; the status
+stays 422 and invariant rejections keep their `{"status":
+"REJECTED"}` shape (explicit JSONResponse returns, unaffected).
+Verified NOT gaps on the same probe run, no change: no `GET
+/v1/proposals` list route exists (docs correctly list only
+`/v1/proposals/{seq}`); `world serve` binds 127.0.0.1 by
+default; `history?limit=999999999` returns the whole log
+(bounded by chain size, rate-limited); a 500-char checkpoint
+name commits (bounded by the 1 MiB body cap; names are DB
+values, not paths).
+
+**Changes:** `tests/test_soak.py` (non-gating timing reports,
+`_timing_trips`, 2 helper tests); `src/world/server.py`
+(validation-error handler, module docstring); tests in
+`tests/test_world_server_abuse.py` (3 new); `docs/SECURITY.md`
+(fourth-slice addendum); `docs/API.md` (422 shape); CHANGELOG,
+STATUS, README counts 622 to 627.
+
+**Verification:** Baseline 622 passed, 1 warning, 81.01 s.
+Targeted tests: 3 passed in `test_soak.py`; 3 passed in the
+abuse file (2 failed test-first without the handler, as
+intended). Full suite after changes: first run 626 passed, 1
+failed (`test_encrypt_decrypt_roundtrip`, a flake: it passes in
+isolation and on the full re-run, and shares no code path with
+this change), 2 warnings; re-run 627 passed, 2 warnings,
+78.34 s. Ruff check and format clean on changed code;
+full-scope ruff shows only the 2 pre-existing DTZ001 errors in
+`tests/test_sdk.py` (local ruff 0.16.9; CI pins 0.17.5, same
+caveat as Day 15). Mypy clean on `src/world`. No em dashes in
+new or changed lines.
+
+**Commits:** (hashes recorded in PROMPT_SEQUENCE_LOG.md after
+the push, per the Day 15 convention)
+- test: soak timing thresholds are non-gating reports, not failures (T-1)
+- feat: malformed query and path params return 422 in the app error shape (Prompt 8)
+- docs: Day 24 mission log, changelog, status, counts to 627
+
+**What remains:** Prompt 8 continues. Per-actor RBAC (ADR
+0006), requiring auth on read routes, and whole-world
+deletion semantics are Rosario's decisions, not implemented.
+Prompt 3's proposed-only items still wait for Rosario's
+review. The real two-model run from Prompt 4 still needs
+credentials. The `test_encrypt_decrypt_roundtrip` flake in the
+first post-change full run is recorded; it did not reproduce.
+Open decisions unchanged (H-1, L-1/L-2/L-3, D-7/D-8, L-6/F3b).
+Whether the next CI run on the new main tip goes green is
+reported in PROMPT_SEQUENCE_LOG.md after the push.

@@ -313,6 +313,26 @@ is 400, a missing or empty resume name is 404, an integer
 checkpoint name is 400, a list state is 400,
 `history?limit=0` returns an empty list.
 
+**Validation-error shape (Prompt 8, fourth slice, 2026-12-05):**
+pinned by three tests in `tests/test_world_server_abuse.py`.
+Malformed query and path params (`GET /v1/state?version=abc`,
+`GET /v1/history?limit=abc`, `GET /v1/proposals/abc`) used to
+return FastAPI's default `{"detail": [...]}` 422 body, while
+every app-raised error answers `{"error": ..., "detail": ...}`,
+so a client parsing errors uniformly got two shapes.
+`create_app` now registers a `RequestValidationError` handler
+returning 422 with `{"error": "bad_request", "detail":
+"<loc>: <msg>; ..."}`; the status stays 422, only the body
+shape unifies. Invariant rejections are explicit JSONResponse
+returns, not raised validation errors, so their 422
+`{"status": "REJECTED"}` shape is unaffected. Verified NOT gaps
+on the same probe run, no change: body shapes are already clean
+(a non-dict state, wrong-typed `expected_version` / `note` /
+`actor`, empty / invalid / non-object bodies are all 400s);
+`world serve` binds 127.0.0.1 by default; no `GET /v1/proposals`
+list route exists (docs correctly list only
+`/v1/proposals/{seq}`).
+
 **Still open after this slice:** per-actor identity and RBAC
 (ADR 0006); requiring authentication on read routes (a product
 decision: reads are documented open today); whole-world deletion
