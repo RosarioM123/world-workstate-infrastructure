@@ -1004,7 +1004,23 @@ class World:
         Rows are streamed from the cursor, never materialized as a
         list (Prompt 3 F5): the pre-F5 implementation fetched every
         row into memory, which measured about 659 MB RSS on a
-        1.06M-row chain.
+        1.06M-row chain. Use :meth:`verify_report` when the answer
+        needs the first broken row, not just the verdict.
+        """
+        return bool(self.verify_report()["ok"])
+
+    def verify_report(self) -> dict[str, Any]:
+        """Diagnostic form of :meth:`verify`.
+
+        Returns ``{"ok": True}`` for an intact chain. For a broken
+        chain returns ``{"ok": False, "seq": N, "reason": ...}``
+        naming the first row that fails: ``"prev_hash mismatch"``
+        when the row's recorded link does not match the chain (the
+        row was repointed, or an earlier row was deleted), and
+        ``"hash mismatch"`` when the row's content no longer hashes
+        to its recorded hash (the row was edited in place). The walk
+        streams rows exactly like :meth:`verify` and stops at the
+        first failure.
         """
         prev_hash = _genesis_prev_hash(self._name)
         with closing(self._connect()) as cx:
@@ -1014,7 +1030,11 @@ class World:
             )
             for r in rows:
                 if r["prev_hash"] != prev_hash:
-                    return False
+                    return {
+                        "ok": False,
+                        "seq": int(r["seq"]),
+                        "reason": "prev_hash mismatch",
+                    }
                 expected = _row_hash(
                     prev_hash=r["prev_hash"],
                     seq=int(r["seq"]),
@@ -1025,9 +1045,13 @@ class World:
                     state_text=r["state"],
                 )
                 if r["hash"] != expected:
-                    return False
+                    return {
+                        "ok": False,
+                        "seq": int(r["seq"]),
+                        "reason": "hash mismatch",
+                    }
                 prev_hash = r["hash"]
-        return True
+        return {"ok": True}
 
     @staticmethod
     def _tip_mac(key: bytes, name: str, seq: int, tip_hash: str) -> str:

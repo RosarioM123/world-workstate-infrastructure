@@ -257,10 +257,14 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     w = _world(args)
-    if w.verify():
+    report = w.verify_report()
+    if report["ok"]:
         print("ok")
         return 0
-    print("FAILED: hash chain broken", file=sys.stderr)
+    print(
+        f"FAILED: hash chain broken at seq {report['seq']} ({report['reason']})",
+        file=sys.stderr,
+    )
     return 1
 
 
