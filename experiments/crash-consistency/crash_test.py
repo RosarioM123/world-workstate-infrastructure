@@ -59,7 +59,9 @@ def run_round(seed: int, payload_kb: int = 256, delay: tuple = (0.15, 0.5)) -> d
         shutil.rmtree(d, ignore_errors=True)
 
 
-def _run_round_in(seed: int, rng: random.Random, d: str, payload_kb: int, delay: tuple) -> dict:
+def _run_round_in(
+    seed: int, rng: random.Random, d: str, payload_kb: int, delay: tuple
+) -> dict:
     proc = subprocess.Popen(
         [sys.executable, WORKER, d, "victim", "100000", str(payload_kb)],
         stdout=subprocess.PIPE,
