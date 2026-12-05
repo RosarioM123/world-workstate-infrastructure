@@ -554,6 +554,38 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _port_number(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid port number: {text!r}") from None
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"port must be between 1 and 65535, got {value}"
+        )
+    return value
+
+
+def _non_negative_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"value must be >= 0, got {value}")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"value must be >= 1, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="world", description="WORLD work-state primitive")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -562,7 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--max-input-bytes",
-        type=int,
+        type=_positive_int,
         default=_DEFAULT_MAX_INPUT_BYTES,
         help="largest CLI input file accepted in bytes (error over it; "
         "same default as the server's --max-body-bytes)",
@@ -689,23 +721,26 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve", help="serve the world over HTTP")
     s.add_argument("name")
     s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--port", type=_port_number, default=8000)
     s.add_argument("--api-key", default=None)
     s.add_argument(
         "--invariants", default=None, help="module:attribute with invariant list"
     )
     s.add_argument(
-        "--rate-limit", type=int, default=60, help="writes/min/IP, 0 to disable"
+        "--rate-limit",
+        type=_non_negative_int,
+        default=60,
+        help="writes/min/IP, 0 to disable",
     )
     s.add_argument(
         "--read-rate-limit",
-        type=int,
+        type=_non_negative_int,
         default=300,
         help="reads/min/IP, 0 to disable (Prompt 8; /health is exempt)",
     )
     s.add_argument(
         "--max-body-bytes",
-        type=int,
+        type=_positive_int,
         default=1048576,
         help="largest write body accepted in bytes (413 over it)",
     )
