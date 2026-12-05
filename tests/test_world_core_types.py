@@ -52,3 +52,31 @@ def test_history_limit_rejects_non_integer_types(world, bad_limit):
 def test_history_limit_beyond_sqlite_range_returns_all_rows(world):
     world.update({"field": 2}, actor="setup")
     assert len(world.history(limit=SQLITE_INT_MAX + 1)) == 2
+
+
+@pytest.mark.parametrize("bad_actor", [3, True, b"agent"])
+def test_update_actor_rejects_non_string_types(world, bad_actor):
+    with pytest.raises(TypeError, match="actor must be a string or None"):
+        world.update({"field": 2}, actor=bad_actor)
+    assert world.version == 1
+
+
+@pytest.mark.parametrize("bad_note", [3, None, b"note"])
+def test_update_note_rejects_non_string_types(world, bad_note):
+    with pytest.raises(TypeError, match="note must be a string"):
+        world.update({"field": 2}, note=bad_note)
+    assert world.version == 1
+
+
+@pytest.mark.parametrize("bad_expected", [True, 1.0, "1"])
+def test_update_expected_version_rejects_non_integer_types(world, bad_expected):
+    with pytest.raises(TypeError, match="expected_version must be an integer"):
+        world.update({"field": 2}, expected_version=bad_expected)
+    assert world.version == 1
+
+
+@pytest.mark.parametrize("bad_key", [3, True, b"retry-1"])
+def test_update_idempotency_key_rejects_non_string_types(world, bad_key):
+    with pytest.raises(TypeError, match="idempotency_key must be a string or None"):
+        world.update({"field": 2}, idempotency_key=bad_key)
+    assert world.version == 1

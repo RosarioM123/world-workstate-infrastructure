@@ -246,6 +246,40 @@ def _require_lookup_seq(value: Any, label: str) -> int:
     return seq
 
 
+def _require_optional_int(value: Any, label: str) -> int | None:
+    if value is None:
+        return None
+    return _require_int(value, label)
+
+
+def _require_optional_str(value: Any, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be a string or None, got {type(value).__name__}")
+    return value
+
+
+def _require_str(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be a string, got {type(value).__name__}")
+    return value
+
+
+def _validate_write_metadata(
+    *,
+    actor: Any,
+    note: Any,
+    expected_version: Any,
+    idempotency_key: Any,
+) -> None:
+    """Validate the non-state arguments shared by write methods."""
+    _require_optional_str(actor, "actor")
+    _require_str(note, "note")
+    _require_optional_int(expected_version, "expected_version")
+    _require_optional_str(idempotency_key, "idempotency_key")
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -428,6 +462,12 @@ class World:
         """
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
+        _validate_write_metadata(
+            actor=actor,
+            note=note,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+        )
         try:
             state_text = _canonical(state)
         except (TypeError, ValueError) as e:
