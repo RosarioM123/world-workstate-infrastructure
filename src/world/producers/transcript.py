@@ -55,6 +55,10 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
 
 def import_transcript(work: World, text: str, *, actor: str | None = None) -> int:
     """Parse *text* and merge its items into the world's document."""
+    if not isinstance(work, World):
+        raise TypeError(f"work must be a World, got {type(work).__name__}")
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a string, got {type(text).__name__}")
     from world_engine.ingestion.transcript import parse_transcript
 
     items = parse_transcript(text)
