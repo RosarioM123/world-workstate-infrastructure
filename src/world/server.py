@@ -121,6 +121,30 @@ def create_app(
     allow_unauthenticated_writes: bool = False,
     actor: str | None = None,
 ) -> FastAPI:
+    # Fail fast on configuration that would otherwise surface as a
+    # per-request 500 (a string rate limit crashes the limiter's
+    # comparison) or as a server that can never serve (a body cap
+    # below 1 rejects every request).
+    for param, value in (
+        ("write_limit_per_min", write_limit_per_min),
+        ("read_limit_per_min", read_limit_per_min),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{param} must be an int, got {type(value).__name__}")
+        if value < 0:
+            raise ValueError(f"{param} must be >= 0, got {value}")
+    if isinstance(max_body_bytes, bool) or not isinstance(max_body_bytes, int):
+        raise TypeError(
+            f"max_body_bytes must be an int, got {type(max_body_bytes).__name__}"
+        )
+    if max_body_bytes < 1:
+        raise ValueError(f"max_body_bytes must be >= 1, got {max_body_bytes}")
+    if api_key is not None and not isinstance(api_key, str):
+        raise TypeError(
+            f"api_key must be a string or None, got {type(api_key).__name__}"
+        )
+    if actor is not None and not isinstance(actor, str):
+        raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
     work = World(name, dir=dir, invariants=invariants)
     app = FastAPI(title="world", version="0.2.0")
 
