@@ -35,7 +35,14 @@ def test_encrypt_decrypt_roundtrip(tmp_path):
     assert fieldcrypto.is_envelope(stored["payment"]["card"])
     assert stored["user"] == "ada"
     raw = _sql(w, "SELECT state FROM versions")[0][0]
-    assert "4111-1111" not in raw and "123" not in json.dumps(stored["payment"])
+    # The plaintext check must use the quoted JSON string form: the
+    # unquoted substring "123" also occurs by chance in the random
+    # hex key fingerprints and base64 ciphertext (measured 3 hits in
+    # 300 roundtrips, 2026-12-05), which made this test flake about
+    # 1% of runs. A quoted '"123"' can only appear if the plaintext
+    # string itself was stored, because neither hex nor base64
+    # contains a quote character.
+    assert '"4111-1111"' not in raw and '"123"' not in json.dumps(stored["payment"])
     assert w.verify()
     # Decrypt restores the exact original values and types.
     back = w.decrypt_fields(MASTER, stored)
