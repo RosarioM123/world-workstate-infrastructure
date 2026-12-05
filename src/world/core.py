@@ -217,6 +217,35 @@ def _row_hash(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+_SQLITE_INT_MIN = -(2**63)
+_SQLITE_INT_MAX = 2**63 - 1
+
+
+def _require_int(value: Any, label: str) -> int:
+    """Return ``value`` when it is a real integer, else raise TypeError.
+
+    ``bool`` is rejected even though it subclasses ``int``: passing
+    ``True`` as a version or limit is a caller bug, and SQLite would
+    otherwise silently coerce it (and floats or numeric strings) to 1.
+    """
+    if type(value) is not int:
+        raise TypeError(f"{label} must be an integer, got {type(value).__name__}")
+    return value
+
+
+def _require_lookup_seq(value: Any, label: str) -> int:
+    """Validate a sequence number used to look up one stored row.
+
+    A value outside SQLite's signed 64-bit range cannot name a row,
+    so it gets the same KeyError as any other unknown sequence instead
+    of leaking sqlite3's OverflowError when the value is bound.
+    """
+    seq = _require_int(value, label)
+    if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+        raise KeyError(f"unknown version: {seq}")
+    return seq
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -323,6 +352,8 @@ class World:
         """
         if version is not None and checkpoint is not None:
             raise ValueError("pass version or checkpoint, not both")
+        if version is not None:
+            version = _require_lookup_seq(version, "version")
         with closing(self._connect()) as cx:
             if checkpoint is not None:
                 hit = cx.execute(
@@ -763,6 +794,7 @@ class World:
         actor, note, and status. Unlike :meth:`state`, it does not filter
         by status, so it must never be used as time travel.
         """
+        seq = _require_lookup_seq(seq, "seq")
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT seq, timestamp, actor, note, status, state FROM versions"
