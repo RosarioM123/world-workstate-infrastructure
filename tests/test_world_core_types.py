@@ -105,3 +105,37 @@ def test_update_many_rejects_a_bare_string_as_idempotency_keys(world):
     with pytest.raises(TypeError, match="idempotency_keys must not be a string"):
         world.update_many([{"field": 2}, {"field": 3}], idempotency_keys="ab")
     assert world.version == 1
+
+
+@pytest.mark.parametrize("bad_checkpoint", [3, True, b"cp"])
+def test_state_checkpoint_rejects_non_string_types(world, bad_checkpoint):
+    with pytest.raises(TypeError, match="checkpoint must be a string"):
+        world.state(checkpoint=bad_checkpoint)
+
+
+@pytest.mark.parametrize("bad_path", [3, None, b"field"])
+def test_blame_path_rejects_non_string_types(world, bad_path):
+    with pytest.raises(TypeError, match="path must be a string"):
+        world.blame(bad_path)
+
+
+@pytest.mark.parametrize("bad_version", [True, 1.0, "1"])
+def test_blame_version_rejects_non_integer_types(world, bad_version):
+    with pytest.raises(TypeError, match="version must be an integer"):
+        world.blame("field", version=bad_version)
+
+
+def test_blame_version_beyond_sqlite_range_is_not_committed(world):
+    with pytest.raises(KeyError, match="no committed version"):
+        world.blame("field", version=SQLITE_INT_MAX + 1)
+
+
+@pytest.mark.parametrize("bad_seq", [True, 1.0, "1"])
+def test_inclusion_proof_rejects_non_integer_types(world, bad_seq):
+    with pytest.raises(TypeError, match="seq must be an integer"):
+        world.inclusion_proof(bad_seq)
+
+
+def test_inclusion_proof_beyond_sqlite_range_is_unknown(world):
+    with pytest.raises(KeyError, match="no row with seq"):
+        world.inclusion_proof(SQLITE_INT_MAX + 1)

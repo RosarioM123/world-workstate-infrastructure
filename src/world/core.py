@@ -388,6 +388,8 @@ class World:
             raise ValueError("pass version or checkpoint, not both")
         if version is not None:
             version = _require_lookup_seq(version, "version")
+        if checkpoint is not None:
+            _require_str(checkpoint, "checkpoint")
         with closing(self._connect()) as cx:
             if checkpoint is not None:
                 hit = cx.execute(
@@ -894,6 +896,11 @@ class World:
         state, so they are ignored; like :meth:`state`, ``version`` must
         be a committed seq (``KeyError`` otherwise).
         """
+        _require_str(path, "path")
+        if version is not None:
+            version = _require_int(version, "version")
+            if version < _SQLITE_INT_MIN or version > _SQLITE_INT_MAX:
+                raise KeyError(f"no committed version {version}")
         with closing(self._connect()) as cx:
             if version is None:
                 latest = self._latest_committed(cx)
@@ -1625,6 +1632,9 @@ class World:
         without database access: recompute the root from the leaf and
         siblings and compare. ``KeyError`` for an unknown seq.
         """
+        seq = _require_int(seq, "seq")
+        if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+            raise KeyError(f"no row with seq {seq}")
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, hash FROM versions ORDER BY seq").fetchall()
         seqs = [int(r["seq"]) for r in rows]
