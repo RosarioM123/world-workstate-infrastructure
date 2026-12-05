@@ -75,8 +75,18 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _validate_paths(paths: tuple[Any, ...]) -> tuple[str, ...]:
+    for path in paths:
+        if not isinstance(path, str):
+            raise TypeError(f"path must be a string, got {type(path).__name__}")
+        if not path:
+            raise ValueError("path must not be empty")
+    return paths
+
+
 def no_negative(*paths: str) -> Invariant:
     """Reject a transition that would leave a numeric field negative."""
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, value in _targets(new, paths):
@@ -94,6 +104,7 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
     treated as negative infinity (first write always passes); a field
     removed in the new state is ignored.
     """
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
@@ -122,6 +133,7 @@ def type_stable(*paths: str) -> Invariant:
     ``bool`` is distinct from numbers. A field removed in the new state
     is ignored; use :func:`immutable_fields` when removal must also fail.
     """
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
@@ -160,6 +172,7 @@ def immutable_fields(*paths: str) -> Invariant:
     once at handle construction. A field that is absent in the old state
     may be set exactly once; afterwards its value must be identical.
     """
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for pattern in paths:
@@ -180,6 +193,7 @@ def immutable_fields(*paths: str) -> Invariant:
 
 def finite_numbers(*paths: str) -> Invariant:
     """Reject non-finite numbers (inf; NaN is already rejected at the gate)."""
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, value in _targets(new, paths):
@@ -191,6 +205,7 @@ def finite_numbers(*paths: str) -> Invariant:
 
 def require_keys(*paths: str) -> Invariant:
     """Reject a transition missing any of the required paths."""
+    paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for pattern in paths:
