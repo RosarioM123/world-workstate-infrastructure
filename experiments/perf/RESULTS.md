@@ -1,0 +1,33 @@
+# Core performance measurements
+
+All numbers measured on the mission VM (shared CPU, 1.5 vCPU class),
+Python 3.12.3, 2026-12-05, with `experiments/perf/bench_core.py`
+(median of repeated runs, state doc 1144 bytes canonical). They are
+a local before/after yardstick, not a published performance claim.
+
+## Chain-length scaling (before any Day 24c change)
+
+| rows | append | verify | state | history | merkle root | inclusion proof | blame (worst) | resume |
+|------|--------|--------|-------|---------|-------------|-----------------|---------------|--------|
+| 1000 | 0.75 ms | 0.008 s | 0.37 ms | 0.003 s | 0.003 s | 4.97 ms | 0.013 s | 0.87 ms |
+| 5000 | 0.48 ms | 0.034 s | 0.40 ms | 0.014 s | 0.012 s | 13.81 ms | 0.056 s | 1.44 ms |
+| 20000 | 0.50 ms | 0.129 s | 0.28 ms | 0.058 s | 0.046 s | 52.04 ms | 0.216 s | 1.43 ms |
+
+Append, state, and resume are flat in chain length. Verify, history,
+merkle root, and blame are linear in chain length, as designed.
+Inclusion proof costs about the same as a full merkle root, which is
+inherent: the sibling path can only be computed by folding every
+level from the stored leaves.
+
+## redact_field connection churn (fixed in Day 24c)
+
+Probe: 2000-row chain, field encrypted at 4 versions (and a no-hit
+field). Before: the sweep opened one SQLite connection per row via
+`proposal()`; 0.567 s with hits, 0.547 s no-hit. After the
+single-connection streaming scan: 0.012 s with hits, 0.008 s no-hit.
+
+## _row_hash micro-benchmark (no change made)
+
+Join-then-encode (current) vs incremental `hashlib.update` per field
+on a 1.1 KB state: 2.96 vs 2.99 us per row over 3000 iterations. No
+measurable gain, so the simpler current implementation stays.
