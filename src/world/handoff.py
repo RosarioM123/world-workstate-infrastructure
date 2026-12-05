@@ -70,6 +70,34 @@ ASSUMPTION_STATUSES = ("active", "validated", "invalidated", "stale")
 TASK_STATUSES = ("proposed", "in_progress", "blocked", "done", "dropped")
 
 
+def _require_str_field(value: Any, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be a string, got {type(value).__name__}")
+    return value
+
+
+def _require_optional_str_field(value: Any, field_name: str) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise TypeError(
+            f"{field_name} must be a string or None, got {type(value).__name__}"
+        )
+    return value
+
+
+def _require_str_list(value: Any, field_name: str) -> list[str]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise TypeError(
+            f"{field_name} must be a list or tuple of strings, "
+            f"got {type(value).__name__}"
+        )
+    for entry in value:
+        if not isinstance(entry, str):
+            raise TypeError(
+                f"{field_name} entries must be strings, got {type(entry).__name__}"
+            )
+    return list(value)
+
+
 @dataclass
 class Decision:
     """A decision the agent made, with the reasoning behind it.
@@ -89,11 +117,19 @@ class Decision:
     evidence_ids: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        _require_str_field(self.text, "text")
+        _require_str_field(self.rationale, "rationale")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.status, "status")
         if self.status not in DECISION_STATUSES:
             raise ValueError(
                 f"invalid decision status {self.status!r}: "
                 f"use one of {', '.join(DECISION_STATUSES)}"
             )
+        _require_optional_str_field(self.supersedes, "supersedes")
+        object.__setattr__(
+            self, "evidence_ids", _require_str_list(self.evidence_ids, "evidence_ids")
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -102,14 +138,13 @@ class Decision:
     def from_dict(cls, data: dict[str, Any]) -> Decision:
         if not isinstance(data, dict):
             raise TypeError(f"decision must be a dict, got {type(data).__name__}")
-        supersedes = data.get("supersedes")
         return cls(
-            text=str(data["text"]),
-            rationale=str(data.get("rationale", "")),
-            id=str(data.get("id", "")),
-            status=str(data.get("status", "accepted")),
-            supersedes=None if supersedes is None else str(supersedes),
-            evidence_ids=[str(e) for e in data.get("evidence_ids", [])],
+            text=data["text"],
+            rationale=data.get("rationale", ""),
+            id=data.get("id", ""),
+            status=data.get("status", "accepted"),
+            supersedes=data.get("supersedes"),
+            evidence_ids=data.get("evidence_ids", []),
         )
 
 
@@ -127,6 +162,12 @@ class Evidence:
     id: str = ""
     kind: str = ""
 
+    def __post_init__(self) -> None:
+        _require_str_field(self.claim, "claim")
+        _require_str_field(self.source, "source")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.kind, "kind")
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -135,10 +176,10 @@ class Evidence:
         if not isinstance(data, dict):
             raise TypeError(f"evidence must be a dict, got {type(data).__name__}")
         return cls(
-            claim=str(data["claim"]),
-            source=str(data.get("source", "")),
-            id=str(data.get("id", "")),
-            kind=str(data.get("kind", "")),
+            claim=data["claim"],
+            source=data.get("source", ""),
+            id=data.get("id", ""),
+            kind=data.get("kind", ""),
         )
 
 
@@ -162,6 +203,10 @@ class Assumption:
     validated_by: str | None = None
 
     def __post_init__(self) -> None:
+        _require_str_field(self.text, "text")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.confidence, "confidence")
+        _require_str_field(self.status, "status")
         if self.confidence not in ASSUMPTION_CONFIDENCES:
             raise ValueError(
                 f"invalid assumption confidence {self.confidence!r}: "
@@ -172,6 +217,7 @@ class Assumption:
                 f"invalid assumption status {self.status!r}: "
                 f"use one of {', '.join(ASSUMPTION_STATUSES)}"
             )
+        _require_optional_str_field(self.validated_by, "validated_by")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -180,13 +226,12 @@ class Assumption:
     def from_dict(cls, data: dict[str, Any]) -> Assumption:
         if not isinstance(data, dict):
             raise TypeError(f"assumption must be a dict, got {type(data).__name__}")
-        validated_by = data.get("validated_by")
         return cls(
-            text=str(data["text"]),
-            id=str(data.get("id", "")),
-            confidence=str(data.get("confidence", "medium")),
-            status=str(data.get("status", "active")),
-            validated_by=None if validated_by is None else str(validated_by),
+            text=data["text"],
+            id=data.get("id", ""),
+            confidence=data.get("confidence", "medium"),
+            status=data.get("status", "active"),
+            validated_by=data.get("validated_by"),
         )
 
 
