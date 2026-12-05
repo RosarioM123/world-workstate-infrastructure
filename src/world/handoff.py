@@ -215,11 +215,40 @@ class Task:
     serves: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.title, str):
+            raise TypeError(f"title must be a string, got {type(self.title).__name__}")
+        if not isinstance(self.id, str):
+            raise TypeError(f"id must be a string, got {type(self.id).__name__}")
+        if not isinstance(self.status, str):
+            raise TypeError(
+                f"status must be a string, got {type(self.status).__name__}"
+            )
         if self.status not in TASK_STATUSES:
             raise ValueError(
                 f"invalid task status {self.status!r}: "
                 f"use one of {', '.join(TASK_STATUSES)}"
             )
+        if not isinstance(self.owner, str):
+            raise TypeError(f"owner must be a string, got {type(self.owner).__name__}")
+        if self.parent_id is not None and not isinstance(self.parent_id, str):
+            raise TypeError(
+                "parent_id must be a string or None, "
+                f"got {type(self.parent_id).__name__}"
+            )
+        for field_name in ("depends_on", "serves"):
+            value = getattr(self, field_name)
+            if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+                raise TypeError(
+                    f"{field_name} must be a list or tuple of strings, "
+                    f"got {type(value).__name__}"
+                )
+            for entry in value:
+                if not isinstance(entry, str):
+                    raise TypeError(
+                        f"{field_name} entries must be strings, "
+                        f"got {type(entry).__name__}"
+                    )
+            object.__setattr__(self, field_name, list(value))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -228,15 +257,17 @@ class Task:
     def from_dict(cls, data: dict[str, Any]) -> Task:
         if not isinstance(data, dict):
             raise TypeError(f"task must be a dict, got {type(data).__name__}")
-        parent_id = data.get("parent_id")
+        # No str() coercion: a malformed packet (int id, bare string
+        # depends_on) must fail in __post_init__ with a clear type
+        # error, not be silently reinterpreted.
         return cls(
-            title=str(data["title"]),
-            id=str(data.get("id", "")),
-            status=str(data.get("status", "proposed")),
-            owner=str(data.get("owner", "")),
-            parent_id=None if parent_id is None else str(parent_id),
-            depends_on=[str(t) for t in data.get("depends_on", [])],
-            serves=[str(s) for s in data.get("serves", [])],
+            title=data["title"],
+            id=data.get("id", ""),
+            status=data.get("status", "proposed"),
+            owner=data.get("owner", ""),
+            parent_id=data.get("parent_id"),
+            depends_on=data.get("depends_on", []),
+            serves=data.get("serves", []),
         )
 
 
