@@ -163,3 +163,37 @@ def test_verify_tip_rejects_non_string_expected_kid(world):
     signed = world.sign_tip(b"secret")
     with pytest.raises(TypeError, match="expected_kid must be a string or None"):
         world.verify_tip(b"secret", signed, expected_kid=3)
+
+
+@pytest.mark.parametrize("bad_key", [32, "a" * 32, [1] * 32, None])
+def test_sign_tip_ed25519_rejects_non_bytes_private_key(world, bad_key):
+    with pytest.raises(TypeError, match="private_key must be bytes"):
+        world.sign_tip_ed25519(bad_key)
+
+
+def test_sign_tip_ed25519_rejects_non_string_kid(world):
+    from world.ed25519 import create_keypair
+
+    secret, _public = create_keypair(b"a" * 32)
+    with pytest.raises(TypeError, match="kid must be a string or None"):
+        world.sign_tip_ed25519(secret, kid=3)
+
+
+def test_verify_tip_ed25519_rejects_non_bytes_public_key(world):
+    from world.ed25519 import create_keypair
+
+    secret, _public = create_keypair(b"a" * 32)
+    signed = world.sign_tip_ed25519(secret)
+    with pytest.raises(TypeError, match="public_key must be bytes"):
+        world.verify_tip_ed25519(32, signed)
+
+
+@pytest.mark.parametrize("bad_key", [32, "a" * 32, None])
+def test_rotate_ed25519_rejects_non_bytes_keys(world, bad_key):
+    from world.ed25519 import create_keypair
+
+    secret, _public = create_keypair(b"a" * 32)
+    with pytest.raises(TypeError, match="private_key must be bytes"):
+        world.rotate_ed25519(bad_key, secret)
+    with pytest.raises(TypeError, match="private_key must be bytes"):
+        world.rotate_ed25519(secret, bad_key)

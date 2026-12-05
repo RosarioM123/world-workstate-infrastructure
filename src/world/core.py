@@ -296,6 +296,18 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
     raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
 
 
+def _require_bytes_like(value: Any, label: str) -> bytes:
+    """Return ``value`` as bytes when it is bytes-like, else TypeError.
+
+    Used for fixed-format keys (Ed25519, master keys), where a string
+    is not an accepted encoding and an integer would otherwise be
+    silently converted by ``bytes(value)`` into zero bytes.
+    """
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -1116,7 +1128,9 @@ class World:
         ``world.ed25519.create_keypair()``. ``kid`` defaults to the
         public-key fingerprint; see :meth:`rotate_ed25519` for rotation.
         """
-        if len(bytes(private_key)) != 32:
+        private_key = _require_bytes_like(private_key, "private_key")
+        _require_optional_str(kid, "kid")
+        if len(private_key) != 32:
             raise ValueError("Ed25519 private key must be 32 bytes")
         with closing(self._connect()) as cx:
             row = cx.execute(
@@ -1125,10 +1139,10 @@ class World:
             if row is None:
                 raise ValueError("cannot sign the tip of an empty world")
             seq, tip_hash = int(row["seq"]), str(row["hash"])
-        public_key = _ed25519.publickey(bytes(private_key))
+        public_key = _ed25519.publickey(private_key)
         sig = _ed25519.signature(
             self._tip_message(self._name, seq, tip_hash),
-            bytes(private_key),
+            private_key,
             public_key,
         )
         return {
@@ -1159,6 +1173,8 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
+        pub = _require_bytes_like(public_key, "public_key")
+        _require_optional_str(expected_kid, "expected_kid")
         try:
             if signed_tip.get("alg") != "ed25519":
                 return False
@@ -1171,7 +1187,6 @@ class World:
             return False
         if name != self._name:
             return False
-        pub = bytes(public_key)
         want_kid = (
             expected_kid if expected_kid is not None else self._key_fingerprint(pub)
         )
@@ -1207,7 +1222,10 @@ class World:
         Rotation bounds *future* forgeries; it cannot un-compromise
         signatures made before the old key leaked.
         """
-        old_sk, new_sk = bytes(old_private_key), bytes(new_private_key)
+        old_sk = _require_bytes_like(old_private_key, "old private_key")
+        new_sk = _require_bytes_like(new_private_key, "new private_key")
+        _require_optional_str(old_kid, "old_kid")
+        _require_optional_str(new_kid, "new_kid")
         if len(old_sk) != 32 or len(new_sk) != 32:
             raise ValueError("Ed25519 private keys must be 32 bytes")
         old_pub = _ed25519.publickey(old_sk)
@@ -1248,6 +1266,7 @@ class World:
         """
         if not isinstance(cert, dict):
             return False
+        old_public_key = _require_bytes_like(old_public_key, "public_key")
         try:
             if cert.get("alg") != "ed25519-rotation":
                 return False
@@ -1262,7 +1281,7 @@ class World:
             return False
         if name != self._name:
             return False
-        old_pub = bytes(old_public_key)
+        old_pub = old_public_key
         if old_kid != self._key_fingerprint(old_pub):
             return False
         if new_kid != self._key_fingerprint(new_pub):
