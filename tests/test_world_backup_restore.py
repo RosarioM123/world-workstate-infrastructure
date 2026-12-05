@@ -51,8 +51,7 @@ def test_file_copy_restore_roundtrip(tmp_path):
     assert decrypted["ssn"] == "000"
     # The idempotency key survived: replaying it appends nothing.
     assert (
-        r.update({"n": 3, "plan": "gamma"}, actor="a", idempotency_key="k-1")
-        == tip_seq
+        r.update({"n": 3, "plan": "gamma"}, actor="a", idempotency_key="k-1") == tip_seq
     )
     assert r.version == tip_seq
     # The chain continues from the restored tip, and still verifies.

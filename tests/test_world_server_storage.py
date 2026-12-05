@@ -12,8 +12,8 @@ import shutil
 
 from fastapi.testclient import TestClient
 
-from world.server import create_app
 from world import World
+from world.server import create_app
 
 
 def test_read_route_storage_failure_is_shaped_500(tmp_path, caplog):
@@ -39,8 +39,6 @@ def test_write_route_storage_failure_is_shaped_500(tmp_path):
     )
     shutil.rmtree(tmp_path)
     client = TestClient(app, raise_server_exceptions=False)
-    r = client.post(
-        "/v1/update", json={"state": {"a": 2}}, headers={"X-API-Key": "k"}
-    )
+    r = client.post("/v1/update", json={"state": {"a": 2}}, headers={"X-API-Key": "k"})
     assert r.status_code == 500
     assert r.json()["error"] == "storage_error"

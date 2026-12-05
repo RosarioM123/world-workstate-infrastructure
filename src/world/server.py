@@ -386,9 +386,7 @@ def create_app(
             # A rejection is the audit event this product exists to
             # record; it must be visible in the server log, not only
             # in the verdict log an operator has to poll (Prompt 8).
-            log.warning(
-                "rejected verdict on /v1/update: seq %s (%s)", e.seq, e.reason
-            )
+            log.warning("rejected verdict on /v1/update: seq %s (%s)", e.seq, e.reason)
             return JSONResponse(
                 status_code=422,
                 content={"seq": e.seq, "status": "REJECTED", "reason": e.reason},
@@ -456,9 +454,7 @@ def create_app(
                 status_code=409, content={"error": "conflict", "detail": str(e)}
             )
         except InvariantViolation as e:
-            log.warning(
-                "rejected verdict on /v1/resume: seq %s (%s)", e.seq, e.reason
-            )
+            log.warning("rejected verdict on /v1/resume: seq %s (%s)", e.seq, e.reason)
             return JSONResponse(
                 status_code=422,
                 content={"seq": e.seq, "status": "REJECTED", "reason": e.reason},
