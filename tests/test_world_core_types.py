@@ -219,3 +219,48 @@ def test_encrypt_fields_rejects_non_string_field_paths(world, bad_field):
 def test_encrypt_fields_rejects_non_dict_state(world):
     with pytest.raises(TypeError, match="state must be a dict"):
         world.encrypt_fields(b"m" * 16, ["secret"], ["secret"])
+
+
+def _encrypted_world(tmp_path):
+    w = World("encrypted", dir=str(tmp_path))
+    master = b"m" * 32
+    w.update_encrypted(master, {"secret": "abc"}, ["secret"])
+    return w, master
+
+
+@pytest.mark.parametrize("bad_key", [32, "m" * 32, [1] * 32, None])
+def test_decrypt_fields_rejects_non_bytes_master_key(tmp_path, bad_key):
+    w, _master = _encrypted_world(tmp_path)
+    with pytest.raises(TypeError, match="master_key must be bytes"):
+        w.decrypt_fields(bad_key, w.state())
+
+
+def test_decrypt_fields_rejects_non_dict_state(tmp_path):
+    w, master = _encrypted_world(tmp_path)
+    with pytest.raises(TypeError, match="state must be a dict"):
+        w.decrypt_fields(master, ["secret"])
+
+
+@pytest.mark.parametrize("bad_key", [32, "m" * 32, None])
+def test_redact_rejects_non_bytes_master_key(tmp_path, bad_key):
+    w, _master = _encrypted_world(tmp_path)
+    with pytest.raises(TypeError, match="master_key must be bytes"):
+        w.redact(1, "secret", bad_key)
+
+
+@pytest.mark.parametrize("bad_key", [32, "m" * 32, None])
+def test_redact_field_rejects_non_bytes_master_key(tmp_path, bad_key):
+    w, _master = _encrypted_world(tmp_path)
+    with pytest.raises(TypeError, match="master_key must be bytes"):
+        w.redact_field("secret", bad_key)
+
+
+@pytest.mark.parametrize("bad_field", [3, None, b"secret"])
+def test_redaction_paths_reject_non_string_fields(tmp_path, bad_field):
+    w, master = _encrypted_world(tmp_path)
+    with pytest.raises(TypeError, match="field must be a string"):
+        w.redact(1, bad_field, master)
+    with pytest.raises(TypeError, match="field must be a string"):
+        w.redact_field(bad_field, master)
+    with pytest.raises(TypeError, match="field must be a string"):
+        w.redaction_status(1, bad_field)

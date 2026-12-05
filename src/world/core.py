@@ -1476,9 +1476,10 @@ class World:
                 key_id=key_id,
                 field="",
             )
+        master = _require_bytes_like(master_key, "master_key")
         try:
             data_key = _fieldcrypto.decrypt(
-                bytes(master_key),
+                master,
                 json.loads(str(row["wrapped_key"])),
                 f"wrap:{key_id}".encode(),
             )
@@ -1502,6 +1503,9 @@ class World:
         """
         import copy
 
+        master = _require_bytes_like(master_key, "master_key")
+        if not isinstance(state, dict):
+            raise TypeError(f"state must be a dict, got {type(state).__name__}")
         out = copy.deepcopy(state)
 
         def walk(node: Any, path: str) -> None:
@@ -1511,7 +1515,7 @@ class World:
                     if _fieldcrypto.is_envelope(v):
                         key_id = str(v.get("key_id", ""))
                         try:
-                            data_key, _ = self._field_data_key(master_key, key_id)
+                            data_key, _ = self._field_data_key(master, key_id)
                         except RedactedError as e:
                             raise RedactedError(str(e), key_id=key_id, field=p) from e
                         aad = self._enc_aad(self._name, p, key_id)
@@ -1532,6 +1536,7 @@ class World:
         return out
 
     def _envelope_at(self, seq: int, field: str) -> tuple[dict, str]:
+        _require_str(field, "field")
         # Resolve through proposal(), not state(version=): REJECTED rows
         # are never part of committed time travel, but their envelopes
         # are real ciphertext with escrowed keys, and redaction must
@@ -1560,6 +1565,7 @@ class World:
         verify the redaction: the envelope's key fingerprint matches the
         receipt and no key row exists for the ``key_id``.
         """
+        master = _require_bytes_like(master_key, "master_key")
         _, key_id = self._envelope_at(seq, field)
         with closing(self._connect()) as cx:
             row = cx.execute(
@@ -1575,7 +1581,7 @@ class World:
         # Authorization: only the master-key holder can shred.
         try:
             _fieldcrypto.decrypt(
-                bytes(master_key),
+                master,
                 json.loads(str(row["wrapped_key"])),
                 f"wrap:{key_id}".encode(),
             )
@@ -1607,6 +1613,8 @@ class World:
         decryptable evidence, so stopping at the latest committed
         version would leave it shreddable in name only.
         """
+        _require_str(field, "field")
+        master = _require_bytes_like(master_key, "master_key")
         receipts: list[dict[str, Any]] = []
         with closing(self._connect()) as cx:
             row = cx.execute("SELECT MAX(seq) AS m FROM versions").fetchone()
@@ -1617,7 +1625,7 @@ class World:
             except ValueError:
                 continue  # not encrypted here
             try:
-                receipts.append(self.redact(seq, field, master_key))
+                receipts.append(self.redact(seq, field, master))
             except RedactedError:
                 continue  # already shredded
         return receipts
