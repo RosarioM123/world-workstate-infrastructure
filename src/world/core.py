@@ -1329,12 +1329,19 @@ class World:
         """
         import copy
 
-        master = bytes(master_key)
+        master = _require_bytes_like(master_key, "master_key")
         if len(master) < 16:
             raise ValueError("master key must be at least 16 bytes")
+        if not isinstance(state, dict):
+            raise TypeError(f"state must be a dict, got {type(state).__name__}")
+        if isinstance(fields, (str, bytes)):
+            raise TypeError("fields must not be a string or bytes")
+        field_list = list(fields)
+        for field in field_list:
+            _require_str(field, "field")
         new_state = copy.deepcopy(state)
         records: list[dict[str, Any]] = []
-        for field in fields:
+        for field in field_list:
             value = _get_path(new_state, field)
             if value is _MISSING or _fieldcrypto.is_envelope(value):
                 continue

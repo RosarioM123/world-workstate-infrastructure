@@ -197,3 +197,25 @@ def test_rotate_ed25519_rejects_non_bytes_keys(world, bad_key):
         world.rotate_ed25519(bad_key, secret)
     with pytest.raises(TypeError, match="private_key must be bytes"):
         world.rotate_ed25519(secret, bad_key)
+
+
+@pytest.mark.parametrize("bad_key", [32, "m" * 32, [1] * 32, None])
+def test_encrypt_fields_rejects_non_bytes_master_key(world, bad_key):
+    with pytest.raises(TypeError, match="master_key must be bytes"):
+        world.encrypt_fields(bad_key, {"secret": "abc"}, ["secret"])
+
+
+def test_encrypt_fields_rejects_a_bare_string_as_fields(world):
+    with pytest.raises(TypeError, match="fields must not be a string"):
+        world.encrypt_fields(b"m" * 16, {"secret": "abc"}, "secret")
+
+
+@pytest.mark.parametrize("bad_field", [3, None, b"secret"])
+def test_encrypt_fields_rejects_non_string_field_paths(world, bad_field):
+    with pytest.raises(TypeError, match="field must be a string"):
+        world.encrypt_fields(b"m" * 16, {"secret": "abc"}, [bad_field])
+
+
+def test_encrypt_fields_rejects_non_dict_state(world):
+    with pytest.raises(TypeError, match="state must be a dict"):
+        world.encrypt_fields(b"m" * 16, ["secret"], ["secret"])
