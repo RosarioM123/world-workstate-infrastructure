@@ -55,6 +55,19 @@ __all__ = [
 #: nothing about who approved.
 HUMAN_REVIEWER_ACTOR = "human-reviewer"
 
+
+def _require_state(state: Any) -> AgentState:
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    return state
+
+
+def _require_str(value: Any, name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    return value
+
+
 #: Fixed ids the project builder assigns, so the demo and the tests
 #: can name the thesis, the cases, and the valuation without guessing.
 THESIS_ID = "thesis"
@@ -85,9 +98,38 @@ def new_research_project(
     ``tasks`` are used as given, so callers set owners and
     ``serves`` links on them.
     """
+    _require_str(company, "company")
+    _require_str(objective, "objective")
+    if research_questions is not None:
+        if isinstance(research_questions, (str, bytes)) or not isinstance(
+            research_questions, (list, tuple)
+        ):
+            raise TypeError(
+                "research_questions must be a list or tuple of strings, "
+                f"got {type(research_questions).__name__}"
+            )
+        for question in research_questions:
+            if not isinstance(question, str):
+                raise TypeError(
+                    "research_questions entries must be strings, "
+                    f"got {type(question).__name__}"
+                )
     evidence: list[Evidence] = []
     if valuation is not None:
+        if isinstance(valuation, (str, bytes)) or not isinstance(
+            valuation, (list, tuple)
+        ):
+            raise TypeError(
+                "valuation must be a (claim, source) pair, "
+                f"got {type(valuation).__name__}"
+            )
+        if len(valuation) != 2:
+            raise ValueError(
+                f"valuation must be a (claim, source) pair, got {len(valuation)} items"
+            )
         claim, source = valuation
+        _require_str(claim, "valuation claim")
+        _require_str(source, "valuation source")
         evidence.append(
             Evidence(claim=claim, source=source, id=VALUATION_ID, kind="valuation")
         )
@@ -123,6 +165,8 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
     accepted, superseded, or reversed decision is never silently
     re-approved.
     """
+    _require_state(state)
+    _require_str(decision_id, "decision_id")
     out = deepcopy(state)
     match = next((d for d in out.decisions if d.id == decision_id), None)
     if match is None:
@@ -182,6 +226,7 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
     right: the report lists what is undefended, it does not judge
     whether the defended parts are true.
     """
+    _require_state(state)
     return {
         "unsupported_decisions": [
             {
@@ -225,6 +270,8 @@ def affected_by_evidence(state: AgentState, evidence_id: str) -> dict[str, list[
     The caller decides what to do with the flag: this function
     reports the blast radius, it does not change any status.
     """
+    _require_state(state)
+    _require_str(evidence_id, "evidence_id")
     if not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in this state")
 
