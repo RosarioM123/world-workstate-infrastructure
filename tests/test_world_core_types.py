@@ -41,3 +41,14 @@ def test_proposal_rejects_non_integer_types(world, bad_seq):
 def test_proposal_beyond_sqlite_range_is_unknown(world):
     with pytest.raises(KeyError, match="unknown version"):
         world.proposal(SQLITE_INT_MAX + 1)
+
+
+@pytest.mark.parametrize("bad_limit", [True, 1.5, "2"])
+def test_history_limit_rejects_non_integer_types(world, bad_limit):
+    with pytest.raises(TypeError, match="limit must be an integer"):
+        world.history(limit=bad_limit)
+
+
+def test_history_limit_beyond_sqlite_range_returns_all_rows(world):
+    world.update({"field": 2}, actor="setup")
+    assert len(world.history(limit=SQLITE_INT_MAX + 1)) == 2

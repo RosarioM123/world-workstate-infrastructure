@@ -111,6 +111,15 @@ def test_history_limit_one_returns_one_row(store):
     assert len(r.json()["history"]) == 1
 
 
+def test_history_limit_beyond_sqlite_range_returns_all_rows(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    c.post("/v1/update", json={"state": {"a": 2}})
+    r = c.get("/v1/history?limit=9223372036854775808")
+    assert r.status_code == 200
+    assert len(r.json()["history"]) == 2
+
+
 # --- Gap D: read rate limiting --------------------------------------------
 
 
