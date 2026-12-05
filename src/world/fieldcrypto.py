@@ -84,6 +84,10 @@ def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
 
 def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
     """Decrypt; raises DecryptionError on any failure."""
+    if not isinstance(envelope, dict):
+        raise DecryptionError(
+            f"malformed envelope: expected a dict, got {type(envelope).__name__}"
+        )
     try:
         if envelope.get("__enc") != "world-enc-v1":
             raise DecryptionError("not a world-enc-v1 envelope")
