@@ -139,3 +139,27 @@ def test_inclusion_proof_rejects_non_integer_types(world, bad_seq):
 def test_inclusion_proof_beyond_sqlite_range_is_unknown(world):
     with pytest.raises(KeyError, match="no row with seq"):
         world.inclusion_proof(SQLITE_INT_MAX + 1)
+
+
+@pytest.mark.parametrize("bad_key", [3, None, ["a"], [1, 2]])
+def test_sign_tip_rejects_non_key_types(world, bad_key):
+    with pytest.raises(TypeError, match="key must be bytes or str"):
+        world.sign_tip(bad_key)
+
+
+@pytest.mark.parametrize("bad_kid", [3, True, b"key-1"])
+def test_sign_tip_rejects_non_string_kid(world, bad_kid):
+    with pytest.raises(TypeError, match="kid must be a string or None"):
+        world.sign_tip(b"secret", kid=bad_kid)
+
+
+def test_verify_tip_rejects_non_key_type(world):
+    signed = world.sign_tip(b"secret")
+    with pytest.raises(TypeError, match="key must be bytes or str"):
+        world.verify_tip(3, signed)
+
+
+def test_verify_tip_rejects_non_string_expected_kid(world):
+    signed = world.sign_tip(b"secret")
+    with pytest.raises(TypeError, match="expected_kid must be a string or None"):
+        world.verify_tip(b"secret", signed, expected_kid=3)

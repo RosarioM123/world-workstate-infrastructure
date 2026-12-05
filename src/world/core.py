@@ -280,6 +280,22 @@ def _validate_write_metadata(
     _require_optional_str(idempotency_key, "idempotency_key")
 
 
+def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
+    """Return a signing key as bytes, rejecting silent coercions.
+
+    ``bytes(3)`` is three zero bytes and ``bytes([1, 2])`` is a
+    two-byte key, so the bare ``bytes(value)`` conversion would turn
+    common caller mistakes into real, weak keys. Only the documented
+    key types are accepted: ``str`` (UTF-8 encoded) and bytes-like
+    objects.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -1022,7 +1038,8 @@ class World:
         ``(name, seq, hash)`` only, so old tips without ``kid`` still
         verify. See :meth:`rotate_ed25519` for the rotation protocol.
         """
-        raw = key.encode("utf-8") if isinstance(key, str) else bytes(key)
+        raw = _coerce_key_bytes(key)
+        _require_optional_str(kid, "kid")
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT seq, hash FROM versions ORDER BY seq DESC LIMIT 1"
@@ -1055,7 +1072,8 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        raw = key.encode("utf-8") if isinstance(key, str) else bytes(key)
+        raw = _coerce_key_bytes(key)
+        _require_optional_str(expected_kid, "expected_kid")
         try:
             name = str(signed_tip["name"])
             seq = int(signed_tip["seq"])
