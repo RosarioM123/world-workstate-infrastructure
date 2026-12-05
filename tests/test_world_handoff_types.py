@@ -9,7 +9,14 @@ string ``depends_on`` character by character.
 
 import pytest
 
-from world.handoff import Assumption, Decision, Evidence, Task
+from world.handoff import (
+    AgentState,
+    Assumption,
+    Decision,
+    Evidence,
+    Task,
+    validate_state,
+)
 
 
 def test_task_rejects_non_string_id_and_title():
@@ -80,3 +87,32 @@ def test_assumption_rejects_non_string_fields():
         Assumption(text="x", validated_by=3)
     with pytest.raises(TypeError, match="confidence must be a string"):
         Assumption.from_dict({"text": "x", "confidence": 3})
+
+
+def test_agent_state_rejects_non_string_objective_and_bad_sections():
+    with pytest.raises(TypeError, match="objective must be a string"):
+        AgentState(objective=3)
+    with pytest.raises(TypeError, match="decisions entries must be Decision"):
+        AgentState(objective="x", decisions=["nope"])
+    with pytest.raises(TypeError, match="tasks entries must be Task"):
+        AgentState(objective="x", tasks=[{"title": "x"}])
+    with pytest.raises(TypeError, match="open_questions must be a list or tuple"):
+        AgentState(objective="x", open_questions="why?")
+    with pytest.raises(TypeError, match="next_actions entries must be strings"):
+        AgentState(objective="x", next_actions=[1])
+
+
+def test_agent_state_from_dict_rejects_bad_containers():
+    with pytest.raises(TypeError, match="tasks must be a list or tuple"):
+        AgentState.from_dict({"objective": "x", "tasks": "abc"})
+    with pytest.raises(TypeError, match="objective must be a string"):
+        AgentState.from_dict({"objective": 3})
+    with pytest.raises(TypeError, match="open_questions entries must be strings"):
+        AgentState.from_dict({"objective": "x", "open_questions": [1]})
+
+
+def test_validate_state_rejects_non_agent_state():
+    with pytest.raises(TypeError, match="state must be an AgentState"):
+        validate_state(None)
+    with pytest.raises(TypeError, match="state must be an AgentState"):
+        validate_state({"objective": "x"})

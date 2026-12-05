@@ -84,6 +84,20 @@ def _require_optional_str_field(value: Any, field_name: str) -> str | None:
     return value
 
 
+def _require_section(value: Any, field_name: str, item_type: type) -> list:
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise TypeError(
+            f"{field_name} must be a list or tuple, got {type(value).__name__}"
+        )
+    for entry in value:
+        if not isinstance(entry, item_type):
+            raise TypeError(
+                f"{field_name} entries must be {item_type.__name__} instances, "
+                f"got {type(entry).__name__}"
+            )
+    return list(value)
+
+
 def _require_str_list(value: Any, field_name: str) -> list[str]:
     if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
         raise TypeError(
@@ -332,6 +346,29 @@ class AgentState:
     assumptions: list[Assumption] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        _require_str_field(self.objective, "objective")
+        object.__setattr__(
+            self, "decisions", _require_section(self.decisions, "decisions", Decision)
+        )
+        object.__setattr__(
+            self, "evidence", _require_section(self.evidence, "evidence", Evidence)
+        )
+        object.__setattr__(
+            self,
+            "open_questions",
+            _require_str_list(self.open_questions, "open_questions"),
+        )
+        object.__setattr__(
+            self, "next_actions", _require_str_list(self.next_actions, "next_actions")
+        )
+        object.__setattr__(
+            self,
+            "assumptions",
+            _require_section(self.assumptions, "assumptions", Assumption),
+        )
+        object.__setattr__(self, "tasks", _require_section(self.tasks, "tasks", Task))
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -343,14 +380,27 @@ class AgentState:
             objective = data["objective"]
         except KeyError:
             raise KeyError("handoff state is missing 'objective'") from None
+
+        def section(name: str) -> list:
+            value = data.get(name, [])
+            if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+                raise TypeError(
+                    f"{name} must be a list or tuple, got {type(value).__name__}"
+                )
+            return list(value)
+
         return cls(
-            objective=str(objective),
-            decisions=[Decision.from_dict(d) for d in data.get("decisions", [])],
-            evidence=[Evidence.from_dict(e) for e in data.get("evidence", [])],
-            open_questions=[str(q) for q in data.get("open_questions", [])],
-            next_actions=[str(a) for a in data.get("next_actions", [])],
-            assumptions=[Assumption.from_dict(a) for a in data.get("assumptions", [])],
-            tasks=[Task.from_dict(t) for t in data.get("tasks", [])],
+            objective=objective,
+            decisions=[Decision.from_dict(d) for d in section("decisions")],
+            evidence=[Evidence.from_dict(e) for e in section("evidence")],
+            open_questions=_require_str_list(
+                data.get("open_questions", []), "open_questions"
+            ),
+            next_actions=_require_str_list(
+                data.get("next_actions", []), "next_actions"
+            ),
+            assumptions=[Assumption.from_dict(a) for a in section("assumptions")],
+            tasks=[Task.from_dict(t) for t in section("tasks")],
         )
 
 
@@ -377,6 +427,8 @@ def validate_state(state: AgentState) -> None:
       not the task itself, and the dependency graph has no cycles;
       every ``serves`` entry resolves to a decision or assumption id.
     """
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     decision_ids: set[str] = set()
     for d in state.decisions:
         if d.id:
