@@ -50,6 +50,15 @@ Same script, same machine, same sizes.
 | blame('meta.owner') | 130.7 ms | 60.7 ms (repeat: 63.3 ms) | about 2x faster: streaming walk stops at the change instead of parsing every snapshot |
 | large-chain DB size | 8.9 MB | 8.9 MB | unchanged |
 
+> Canonical note on the verify RSS figure (debt item D-10): the
+> after-streaming peak-RSS delta is a per-run measurement, not a
+> constant. This run measured 0.8 MB (repeat 1.2 MB); a separate
+> rerun of this same script on 2026-11-05 measured 1.1 MB
+> (`experiments/prompt6/REPORT.md`). Quote the result as "about
+> 1 MB (from 19.7 MB before streaming)"; the docs that show 0.8 MB
+> or 1.1 MB are citing different runs of the same measurement, not
+> contradicting each other.
+
 Note on single update: the first AFTER run read 1,853.6 updates/s,
 but a repeat run of the identical script read 2,352.6 updates/s,
 statistically indistinguishable from the BEFORE 2,407.4 on this

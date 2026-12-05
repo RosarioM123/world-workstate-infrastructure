@@ -54,7 +54,9 @@ final verification:
 - Benchmark script (`experiments/prompt3/bench.py`): verify on a
   20,000-version chain ok in 0.154s (129,763 rows/s) with peak RSS
   delta 1.1 MB, the F5 streaming result; update_many 29,750/s;
-  blame 92.4 ms.
+  blame 92.4 ms. (The 1.1 MB is this run's measurement; the
+  original Prompt 3 run of the same script measured 0.8 MB. See
+  the canonical note in `experiments/prompt3/BENCHMARKS.md`.)
 - Experiment #003 analysis: run on a scratch copy, the
   regenerated `results.json` and `tables.md` were **byte
   identical** to the preserved files (72 continuations scored).
