@@ -168,6 +168,36 @@ def test_redact_field_all_versions(tmp_path):
     assert w.verify()
 
 
+def test_redact_field_scans_in_one_connection(tmp_path, monkeypatch):
+    # Perf regression (Prompt 8): the sweep used to open a fresh
+    # connection and re-read the row for every seq (via proposal()),
+    # so a no-hit sweep over N rows cost N connections (measured
+    # 0.55 s over 2000 rows on 2026-12-05). The scan must stream the
+    # states in one connection; only actual hits may pay for the
+    # per-seq authorized redact() path.
+    w = World("vault", dir=str(tmp_path))
+    for i in range(30):
+        w.update({"n": i, "ssn": f"plain-{i}"})
+    w.update_encrypted(MASTER, {"n": 99, "ssn": "real"}, ["ssn"])
+    calls = 0
+    orig_connect = World._connect
+
+    def counting(self):
+        nonlocal calls
+        calls += 1
+        return orig_connect(self)
+
+    monkeypatch.setattr(World, "_connect", counting)
+    receipts = w.redact_field("ssn", MASTER)
+    assert len(receipts) == 1
+    # 1 scan connection + redact()'s own connections for the one hit
+    # (envelope lookup + key read + delete) and nothing per miss.
+    assert calls <= 5
+    calls = 0
+    assert w.redact_field("never-encrypted", MASTER) == []
+    assert calls == 1
+
+
 def test_redact_field_covers_rejected_rows(tmp_path):
     # C-2: redact_field used to stop at the latest COMMITTED version,
     # so a REJECTED row appended after it kept a decryptable envelope

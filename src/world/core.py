@@ -1627,15 +1627,23 @@ class World:
         """
         _require_str(field, "field")
         master = _require_bytes_like(master_key, "master_key")
-        receipts: list[dict[str, Any]] = []
+        # One streaming pass over the states in a single connection
+        # (Prompt 8 perf): the previous loop called proposal() per
+        # seq, opening a fresh connection per row, so a sweep over N
+        # rows cost N connections even when the field was encrypted
+        # nowhere (measured 0.55 s over 2000 rows, 2026-12-05). The
+        # scan collects the seqs whose state carries an envelope at
+        # the path; the per-seq authorized redact() path (master-key
+        # unwrap before any delete) runs only for those hits.
+        hits: list[int] = []
         with closing(self._connect()) as cx:
-            row = cx.execute("SELECT MAX(seq) AS m FROM versions").fetchone()
-            max_seq = int(row["m"]) if row is not None and row["m"] is not None else 0
-        for seq in range(1, max_seq + 1):
-            try:
-                self._envelope_at(seq, field)
-            except ValueError:
-                continue  # not encrypted here
+            rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
+            for r in rows:
+                value = _get_path(json.loads(r["state"]), field)
+                if _fieldcrypto.is_envelope(value):
+                    hits.append(int(r["seq"]))
+        receipts: list[dict[str, Any]] = []
+        for seq in hits:
             try:
                 receipts.append(self.redact(seq, field, master))
             except RedactedError:
