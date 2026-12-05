@@ -185,8 +185,14 @@ Be precise about the boundary:
 
 ## 7. Clean-install verification (package outside the repository)
 
-Verified 2026-11-05: the package installs from the local tree into
-a fresh virtualenv and works from an unrelated working directory.
+Verified 2026-11-05, and re-verified 2026-12-05 (debt item T-14):
+the package installs from the local tree into a fresh virtualenv
+and works from an unrelated working directory. The 2026-12-05 rerun
+used an equivalent smoke script (the original is preserved with
+the Prompt 6 working notes) covering the same steps, and confirmed
+the imports resolve to the installed site-packages, not the repo.
+The two cosmetic metadata gaps below were observed again,
+unchanged.
 
 ```bash
 python3 -m venv ~/cleanroom/venv
