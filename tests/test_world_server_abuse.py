@@ -120,6 +120,22 @@ def test_history_limit_beyond_sqlite_range_returns_all_rows(store):
     assert len(r.json()["history"]) == 2
 
 
+def test_state_version_beyond_sqlite_range_is_404_not_500(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    r = c.get("/v1/state?version=9223372036854775808")
+    assert r.status_code == 404
+    assert r.json()["error"] == "not_found"
+
+
+def test_proposal_beyond_sqlite_range_is_404_not_500(store):
+    c = _open_client(store)
+    c.post("/v1/update", json={"state": {"a": 1}})
+    r = c.get("/v1/proposals/9223372036854775808")
+    assert r.status_code == 404
+    assert r.json()["error"] == "not_found"
+
+
 # --- Gap D: read rate limiting --------------------------------------------
 
 
