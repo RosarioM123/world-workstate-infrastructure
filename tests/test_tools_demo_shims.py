@@ -356,6 +356,18 @@ def test_write_cost_record_and_report(tmp_path, monkeypatch, capsys):
     assert "no data yet" in capsys.readouterr().out
 
 
+def test_demo_common_tip_key_env_override(monkeypatch):
+    # L-13: the demo tip key comes from WORLD_DEMO_TIP_KEY when set,
+    # so a copied demo does not have to keep the published key; the
+    # published constant remains only as the no-env fallback.
+    monkeypatch.setenv("WORLD_DEMO_TIP_KEY", "operator-chosen-key")
+    common = _load("demo_common_env", DEMO / "common.py")
+    assert common.DEMO_TIP_KEY == "operator-chosen-key"
+    monkeypatch.delenv("WORLD_DEMO_TIP_KEY")
+    common = _load("demo_common_default", DEMO / "common.py")
+    assert common.DEMO_TIP_KEY == "demo-tip-key-not-a-secret"
+
+
 def test_demo_common_spend_cap(tmp_path, monkeypatch):
     common = _load("demo_common", DEMO / "common.py")
     from world.core import InvariantViolation

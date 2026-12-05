@@ -19,7 +19,10 @@ WORLD_NAME = "battery-supplier-memo"
 #: Demo-only key for the HMAC signed tip. A real deployment holds
 #: tip keys out of band and never in source control; here the key is
 #: printed in the open because the demo's point is the mechanism.
-DEMO_TIP_KEY = "demo-tip-key-not-a-secret"
+#: Set WORLD_DEMO_TIP_KEY to override it (both demo processes must
+#: agree, as with any shared key); the constant is only the fallback
+#: so the demo runs out of the box (debt item L-13).
+DEMO_TIP_KEY = os.environ.get("WORLD_DEMO_TIP_KEY", "demo-tip-key-not-a-secret")
 
 SPEND_CAP_USD = 5000
 
