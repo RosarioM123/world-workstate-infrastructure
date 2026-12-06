@@ -26,6 +26,20 @@ field). Before: the sweep opened one SQLite connection per row via
 `proposal()`; 0.567 s with hits, 0.547 s no-hit. After the
 single-connection streaming scan: 0.012 s with hits, 0.008 s no-hit.
 
+## Benchmark regression baseline (Assignment 5, 2026-12-06)
+
+`experiments/perf/baseline.json` records the bench_core.py medians
+at 1000 and 5000 rows (mission VM, Python 3.12.3, 2026-12-06).
+`bench_core.py --json` emits one JSON object per size row, and
+`experiments/perf/check_regression.py` fails the CI benchmark job
+only when a metric exceeds baseline x 3.0, or when a measured size
+or metric has no baseline entry, so a renamed metric can never
+silently pass. The tolerance is deliberately generous: shared CI
+runners vary, and a 3x median regression is a real signal, not
+noise. The baseline is a local yardstick, not a published claim;
+re-record it deliberately when the machine or the workload changes,
+never by floating it to whatever the last run produced.
+
 ## _row_hash micro-benchmark (no change made)
 
 Join-then-encode (current) vs incremental `hashlib.update` per field

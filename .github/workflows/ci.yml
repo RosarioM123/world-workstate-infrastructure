@@ -111,3 +111,89 @@ jobs:
         run: |
           test -f static/site/index.html || \
             (echo "frontend build output missing from static/site/" && exit 1)
+
+  # Assignment 5 (Zero-Budget Sprint, 2026-12-06): named test suites.
+  # The matrix `test` job already runs the whole suite (unit and
+  # integration) on 3.11/3.12/3.13. These jobs run disjoint subsets of
+  # already-existing tests on 3.12 only, in parallel, so a failure in
+  # one area is named instead of hiding inside a whole-matrix failure.
+  # Each job is a minute or less; nothing here adds a new test run
+  # class, only a named signal over files the suite already covers.
+  property:
+    # The hypothesis files: chain properties, the stateful model, and
+    # backend parity. Deadlines are generous (60 s per example) so a
+    # slow shared runner does not trip them.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -e ".[test]"
+      - name: Run property-based tests
+        run: |
+          python -m pytest tests/test_chain_properties.py tests/test_stateful.py tests/test_backend_parity.py -q --no-cov -p no:cacheprovider
+
+  adversarial:
+    # Abuse surfaces, crash consistency, soak, concurrency, redteam,
+    # fuzz, and the transaction/evidence failure-injection tests.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -e ".[test]"
+      - name: Run adversarial and failure-injection tests
+        run: |
+          python -m pytest tests/test_world_server_abuse.py tests/test_world_cli_abuse.py tests/test_crash_consistency.py tests/test_soak.py tests/test_world_concurrency.py tests/test_world_adversarial.py tests/test_redteam.py tests/test_verify_fuzz.py tests/test_transactions.py tests/test_impact.py tests/test_evidence_challenge.py tests/test_sprint_txn_double.py tests/test_sprint_crossmodel.py -q --no-cov -p no:cacheprovider
+
+  security-scan:
+    # Static scan of the shipped source. bandit is pinned deliberately
+    # (1.9.2, the version verified locally), like pip-audit in the
+    # dependency-audit job. -ll reports medium and high only: the two
+    # low B101 assert findings in the legacy engine are internal
+    # invariants, not security checks, and are skipped with -s B101.
+    # The one medium finding (B608 in world_sdk/ledger.py) is a false
+    # positive: the placeholders are literal "?" marks and the ids
+    # travel as bound parameters; it carries a reviewed # nosec B608.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install bandit
+        run: |
+          pip install bandit==1.9.2
+      - name: Scan src/ for security issues
+        run: bandit -r src/ -ll -s B101
+
+  benchmark:
+    # Lightweight benchmark regression: bench_core.py at 1000/5000
+    # rows against experiments/perf/baseline.json, failing only past
+    # a 3x tolerance (see experiments/perf/check_regression.py).
+    # No package install: the bench script puts src/ on sys.path.
+    # Timing gates on shared runners false-positive, so the tolerance
+    # is generous and only a real regression trips it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run core benchmarks
+        run: |
+          python experiments/perf/bench_core.py --sizes 1000,5000 --json > bench.jsonl
+          cat bench.jsonl
+      - name: Compare against baseline
+        run: |
+          python experiments/perf/check_regression.py bench.jsonl

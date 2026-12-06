@@ -313,6 +313,17 @@ is 400, a missing or empty resume name is 404, an integer
 checkpoint name is 400, a list state is 400,
 `history?limit=0` returns an empty list.
 
+**Static security scan (Zero-Budget Sprint Assignment 5, 2026-12-06):**
+bandit 1.9.2 runs on every push in the `security-scan` CI job
+(`bandit -r src/ -ll -s B101`, medium and high only). First run:
+zero high, zero medium. The one medium finding was a false positive
+(B608 in `src/world_sdk/ledger.py`: the `IN (...)` placeholders are
+literal "?" marks and the ids travel as bound parameters), reviewed
+and marked with a `# nosec B608` plus an explanatory comment. The
+low B101 assert findings in the legacy engine are internal
+invariants, not security checks, and are skipped by the job flag;
+they are recorded here rather than silently dropped.
+
 **Validation-error shape (Prompt 8, fourth slice, 2026-12-05):**
 pinned by three tests in `tests/test_world_server_abuse.py`.
 Malformed query and path params (`GET /v1/state?version=abc`,

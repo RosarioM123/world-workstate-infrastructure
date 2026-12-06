@@ -78,14 +78,23 @@ def bench_size(n: int, tmp: Path) -> dict[str, float]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sizes", default="1000,5000,20000")
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="print one JSON object per size row instead of the human table",
+    )
     args = ap.parse_args()
     sizes = [int(s) for s in args.sizes.split(",")]
-    print(f"python {sys.version.split()[0]}")
-    doc_bytes = len(json.dumps(_doc(0), sort_keys=True, separators=(",", ":")))
-    print(f"state doc: {doc_bytes} bytes canonical")
+    if not args.json:
+        print(f"python {sys.version.split()[0]}")
+        doc_bytes = len(json.dumps(_doc(0), sort_keys=True, separators=(",", ":")))
+        print(f"state doc: {doc_bytes} bytes canonical")
     with tempfile.TemporaryDirectory(prefix="world-bench-") as td:
         for n in sizes:
             r = bench_size(n, Path(td))
+            if args.json:
+                print(json.dumps({"rows": n, **r}, sort_keys=True))
+                continue
             print(
                 f"rows={n:>6} "
                 f"append={r['append_ms']:8.2f} ms "

@@ -652,9 +652,13 @@ class LocalLedger:
             if inserted_ids:
                 placeholders = ",".join("?" for _ in inserted_ids)
                 with closing(self._connect()) as conn:
+                    # placeholders holds only literal "?" marks (one per
+                    # id); the ids travel as bound parameters, so no
+                    # value ever enters the SQL string (bandit B608 is
+                    # a false positive here).
                     conn.execute(
                         "DELETE FROM state_ledger "
-                        f"WHERE transaction_id IN ({placeholders})",
+                        f"WHERE transaction_id IN ({placeholders})",  # nosec B608
                         inserted_ids,
                     )
                     conn.commit()
