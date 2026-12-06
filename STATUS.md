@@ -4,16 +4,20 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-06** (Mission Day 26 07:00 session,
-Zero-Budget Sprint Assignment 4: cross-model experiment in two
-phases and the continuation-packet transactions fix; before it,
-the Day 25 overnight session's Assignments 1 to 3).
+**Updated 2026-12-06** (Mission Day 26 13:00 session,
+Zero-Budget Sprint Assignment 5: CI automation, named test suites,
+security scanning, benchmark regression; the lint failure is named
+and fixed at the source. Before it, the Day 26 07:00 session's
+Assignment 4 cross-model experiment).
 **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 905 passing, 0 failing (full suite run locally
-2026-12-06, Python 3.12.3; the Day 26 session added 12 tests:
+**Tests:** 912 passing, 0 failing (full suite run locally
+2026-12-06, Python 3.12.3; the Day 26 13:00 session added 7 tests
+pinning the benchmark regression checker (pass, breach, boundary,
+missing size, missing metric, exit codes, bench JSON shape). The
+Day 26 07:00 session added 12 tests:
 10 pinning the cross-model experiment's evaluator rules, bundle
 builders, and readers, and 2 pinning the packet transactions
 section. The overnight sprint session added 25 tests: 19 for the
@@ -41,15 +45,26 @@ configurations), properties P1 to P6 hold; mutation test catches
 the injected P4 violation. **CI:** pytest on Python 3.11, 3.12,
 3.13; ruff and mypy in a separate lint job on Python 3.12
 (unpinned tool installs, a known weakness, see open items).
-**CI status note:** main was red Dec 3 to Dec 4 with one test job
-failing per run (failing Python version rotating); the soak timing
-gate was the prime suspect and is now non-gating. Day 24c
-investigated further (no Python 3.13 hazard found in the source;
-timing and concurrency suspects pass repeated local runs) and the
-failing CI test remains unconfirmed, because CI job logs are not
-reachable from the mission environment. The Day 24c entry of the
-prompt-sequence log records the CI status of the new main tip
-after the push.
+**CI status note:** main was red Dec 3 to Dec 6 with one test job
+failing per run (failing Python version rotating between 3.11 and
+3.13; the others cancelled by fail-fast) and, from Dec 6, the lint
+job failing too. The lint failure is now NAMED and fixed: mypy
+reported a duplicate module `run_experiment` across the three new
+sprint experiment drivers, then 73 type errors in those scripts
+that had never been type-checked because mypy stops at the first
+duplicate; the drivers were renamed to unique names, the scripts
+annotated, and mypy 2.4.1 plus ruff 0.17.5 are clean over the full
+CI scope locally. The test-job failure is still unconfirmed: the
+job-log download returns 302 to external storage and following it
+times out from the mission environment, and the check-run
+annotations carry only a Node.js deprecation warning. Locally the
+suite passes repeatedly (912, two full runs) and the abuse/soak/
+concurrency subset passes 5x, so no local reproduction exists.
+Assignment 5 adds named property, adversarial, security-scan, and
+benchmark jobs so a future failure is attributable to a suite
+instead of hiding inside a whole-matrix failure. The Day 26 13:00
+entry of the prompt-sequence log records the CI status of the new
+main tip after the push.
 
 **Committed and pushed 2026-11-11:** Prompt 3 (below) and
 Experiment #003 were committed locally as `0dca725` (Experiment #003),

@@ -2256,3 +2256,60 @@ workflow still fails on every tip. Suite 893 to 905; ruff,
 format, and mypy clean on the new code. Remaining sprint work:
 Assignment 5 (CI automation, including naming the red CI job),
 then the Strategic Research Sprint report.
+
+## Day 26 - 2026-12-06 13:00 (Zero-Budget Sprint, Assignment 5)
+
+Issue #37. Baseline 905 passed, 2 warnings, 81.42 s; clean tree;
+local main 4f3a043, remote tip 7be4fc1 (tree verified identical).
+
+The lint failure is named and fixed at the source. CI run
+47671678174 on 7be4fc1 failed lint at the Mypy type check step and
+test (3.13) at Run tests (3.11 and 3.12 cancelled by fail-fast).
+Reproduced locally with the CI-pinned tools (mypy 2.4.1, ruff
+0.17.5): mypy reported a duplicate module `run_experiment`
+across the three sprint experiment drivers, then 73 further type
+errors in those scripts, which had never been type-checked (mypy
+stops at the first duplicate; the 07:00 session ran a narrower
+scope). The drivers are renamed to unique module names
+(run_txn_experiment.py, run_evidence_experiment.py,
+run_crossmodel_experiment.py), sprint-crossmodel agent_b.py is
+renamed xmodel_agent_b.py (demo/agent_b.py keeps its name), the
+slot pools are annotated dict[str, list[Any]], the evidence driver
+annotates its task list and result dict and builds one served pool
+instead of adding two typed lists, and the crossmodel driver
+renames a print-loop variable that shadowed a dict. Doc usage
+lines updated in the same change. mypy 2.4.1 and ruff 0.17.5 clean
+over the full CI scope (80 source files, 564 files formatted).
+
+The test-job failure is still unconfirmed. The last five CI runs
+each fail exactly one test job (3.11 on d5bf2a5 and 550ba4c, 3.13 on
+54e7e43, 59b17fa, and 7be4fc1), the others cancelled by fail-fast.
+The failing test name is unrecoverable from here: the job-log
+download returns 302 to external storage and following it times
+out, and the check-run annotations carry only a Node.js 20
+deprecation warning. Locally the suite passes twice in a row and
+the abuse/soak/concurrency subset passes 5x. Hypothesis deadlines
+are already 60 s and the busy timeout is 30 s against a 6 s lock
+hold, so the obvious timing suspects are already guarded.
+
+Four named jobs join ci.yml (3.12 only, parallel, disjoint
+already-existing tests): property (3 hypothesis files; 7 passed,
+7.83 s), adversarial (abuse, crash, soak, concurrency, redteam,
+fuzz, transaction/evidence failure-injection, sprint contract
+tests; 124 passed, 2 warnings, 18.99 s), security-scan (bandit
+1.9.2 over src/, -ll -s B101; 0 medium, 0 high; the one medium
+B608 in world_sdk/ledger.py is a reviewed false positive with a
+# nosec B608 and comment, the low B101 asserts in the legacy
+engine are internal invariants), benchmark (bench_core.py
+--sizes 1000,5000 --json vs experiments/perf/baseline.json with a
+3x tolerance via experiments/perf/check_regression.py; current
+numbers pass). bench_core.py gains --json; the checker fails on a
+breach or on a size/metric with no baseline entry; 7 new tests pin
+it. Full suite 912 passed, 2 warnings, 79.76 s. No em dashes.
+
+Not done, deliberately: the Pages deploy workflow still fails on
+every tip at actions/configure-pages@v5; the cause on file is
+that Pages is not enabled in the repo settings (Rosario's manual
+toggle), not a code fault. No live-model run (no credentials;
+Ollama still has no model installed). Next: the Strategic Research
+Sprint report (five tracks, one comprehensive report).

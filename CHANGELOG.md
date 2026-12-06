@@ -7,6 +7,19 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Zero-Budget Sprint, Assignment 5 (2026-12-06, Mission Day 26,
+  13:00 session, suite 905 to 912): GitHub automation (Issue #37).
+  Four cheap named jobs join ci.yml on Python 3.12 only, each over
+  disjoint already-existing tests or a fast scan, running in parallel
+  with the matrix test job: property (the three hypothesis files),
+  adversarial (abuse, crash, soak, concurrency, redteam, fuzz, and
+  the transaction/evidence failure-injection tests), security-scan
+  (bandit 1.9.2 over src/, medium and high only), benchmark
+  (bench_core.py at 1000/5000 rows against a recorded baseline with a
+  3x tolerance). The benchmark gate is new: bench_core.py gains a
+  --json mode, experiments/perf/baseline.json records the measured
+  medians, and experiments/perf/check_regression.py fails only past
+  the tolerance or when a size or metric has no baseline entry.
 - Zero-Budget Sprint, Assignment 4 (2026-12-06, Mission Day 26,
   07:00 session, suite 893 to 905): cross-model continuity
   experiment (`experiments/sprint-crossmodel`, scripted, Issue
