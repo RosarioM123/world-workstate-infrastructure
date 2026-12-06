@@ -1,0 +1,73 @@
+{
+  "experiment": "sprint-evidence",
+  "simulated": true,
+  "master_seed": 20261206,
+  "date": "2026-12-06",
+  "sizes": [
+    {
+      "evidence_count": 100,
+      "entities": 200,
+      "graph_edges": 166,
+      "sampled_challenges": 20,
+      "impact_mismatches": [],
+      "challenge_failures": [],
+      "build_s": 0.005572432999997545,
+      "dependency_graph_s": 0.000320200000260229,
+      "impact_mean_ms": 0.09314025001003756,
+      "challenge_mean_ms": 2.4928355999918494,
+      "peak_memory_mb": 0.10704231262207031
+    },
+    {
+      "evidence_count": 500,
+      "entities": 1000,
+      "graph_edges": 879,
+      "sampled_challenges": 20,
+      "impact_mismatches": [],
+      "challenge_failures": [],
+      "build_s": 0.02898960500033354,
+      "dependency_graph_s": 0.001625660000172502,
+      "impact_mean_ms": 0.4939833499292945,
+      "challenge_mean_ms": 13.250195900036488,
+      "peak_memory_mb": 0.4850120544433594
+    },
+    {
+      "evidence_count": 1000,
+      "entities": 2000,
+      "graph_edges": 1731,
+      "sampled_challenges": 20,
+      "impact_mismatches": [],
+      "challenge_failures": [],
+      "build_s": 0.048487485999885394,
+      "dependency_graph_s": 0.003302506000181893,
+      "impact_mean_ms": 1.1414885500244054,
+      "challenge_mean_ms": 26.01367234999543,
+      "peak_memory_mb": 0.9641170501708984
+    },
+    {
+      "evidence_count": 2500,
+      "entities": 5000,
+      "graph_edges": 4382,
+      "sampled_challenges": 20,
+      "impact_mismatches": [],
+      "challenge_failures": [],
+      "build_s": 0.1520188650001728,
+      "dependency_graph_s": 0.009766387000126997,
+      "impact_mean_ms": 6.350314399969648,
+      "challenge_mean_ms": 134.6319805000121,
+      "peak_memory_mb": 2.539318084716797
+    },
+    {
+      "evidence_count": 5000,
+      "entities": 10000,
+      "graph_edges": 8696,
+      "sampled_challenges": 20,
+      "impact_mismatches": [],
+      "challenge_failures": [],
+      "build_s": 0.4524161340000319,
+      "dependency_graph_s": 0.019492592999995395,
+      "impact_mean_ms": 12.999275500033036,
+      "challenge_mean_ms": 319.5264896499566,
+      "peak_memory_mb": 5.083044052124023
+    }
+  ]
+}
