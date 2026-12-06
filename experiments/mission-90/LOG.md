@@ -2219,3 +2219,40 @@ Suite 868 to 893, all passing; ruff, format, and mypy clean on the
 new code. Remaining sprint work: Assignment 4 (cross-model, scripted
 then Ollama) and Assignment 5 (CI automation, including naming the
 red CI job), then the Strategic Research Sprint report.
+
+## Day 26 - 2026-12-06 07:00 (Zero-Budget Sprint, Assignment 4)
+
+GitHub Issue #36 defines the problem, hypothesis, and acceptance
+criteria (created via the API). The cross-model experiment
+(`experiments/sprint-crossmodel`) runs 15 seeded scenarios (5 seeds
+x 3 families) x 3 conditions (WORLD packet, lossy summary, prose
+journal), 45 scripted handoffs per phase, scored by an independent
+evaluator over 18 required elements (Verified Continuity Rate).
+Phase A measured the shipped packet at VCR 0.8889: 1.0 on every
+state element, 0.0 on the two transaction elements, exactly as
+preregistered, because the packet carried no in-flight
+transactions. The fix: `continuation_packet` now carries the
+world's non-terminal transactions at the pinned version
+(`world.transactions.live_transactions`); terminal transactions
+are not carried. Phase B re-measured the packet at VCR 1.0 on all
+18 elements in all 15 scenarios. Summary 0.4722 and journal
+0.6667 in both phases; duplicate and stale-claim rates 0
+everywhere; max effect count 1, so no interrupted action was ever
+re-executed. Two harness findings worth keeping: the journal ties
+the packet on 6 of 18 elements, and the packet costs 5.1x the
+summary in words (580.9 vs 114.1). Ollama investigation: 0.40.21
+binary installed and serving on 127.0.0.1:11434 (left running), but
+the model pull failed twice (registry.ollama.ai manifest fetch
+times out), so no model is installed and no real-model run is
+claimed; detail in the experiment RESULTS.md. CI watch (Assignment
+5 venue): CI run 47598657481 on remote tip 59b17faf6c2a completed
+failure, test (3.13) failed, test (3.11) and (3.12) cancelled by
+fail-fast, lint failed, csharp-verifier, dependency-audit, frontend
+success; the prior tip failed test (3.11) with lint success. The
+rotating single-test failure persists and the failing test is still
+unconfirmed: the job-log download returns a 302 to external storage
+and following it did not complete from here. The Pages deploy
+workflow still fails on every tip. Suite 893 to 905; ruff,
+format, and mypy clean on the new code. Remaining sprint work:
+Assignment 5 (CI automation, including naming the red CI job),
+then the Strategic Research Sprint report.

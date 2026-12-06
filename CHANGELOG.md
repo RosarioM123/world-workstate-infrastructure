@@ -7,6 +7,32 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Zero-Budget Sprint, Assignment 4 (2026-12-06, Mission Day 26,
+  07:00 session, suite 893 to 905): cross-model continuity
+  experiment (`experiments/sprint-crossmodel`, scripted, Issue
+  #36). 15 seeded scenarios (5 seeds x 3 families: research
+  diligence, finance memo, software task) x 3 conditions (WORLD
+  packet, lossy summary, prose journal), 45 handoffs per phase,
+  scored by an independent evaluator over 18 required elements
+  (Verified Continuity Rate). Phase A measured the shipped packet
+  at VCR 0.8889: 1.0 on every state element, 0.0 on the two
+  transaction elements, because the packet carried no in-flight
+  transactions. The fix: `continuation_packet` now carries the
+  world's non-terminal transactions (proposed, authorized,
+  executing, needs_review) at the pinned version, with tx id,
+  kind, payload, idempotency key, status, and receipt when
+  observed; terminal transactions are not carried. Phase B
+  re-measured the packet at VCR 1.0 on all 18 elements in all 15
+  scenarios. Summary 0.4722 and journal 0.6667 in both phases;
+  duplicate and stale-claim rates 0 in every condition (fixed
+  readers lose items instead of getting them wrong, as in Prompt
+  4); max effect count 1 everywhere, so no interrupted action was
+  ever re-executed. Packet word cost 548.2 (Phase A) to 580.9
+  (Phase B) against 114.1 (summary) and 203.1 (journal). No
+  real-model run is claimed: the Ollama 0.40.21 binary is installed
+  and serving locally, but no model could be pulled (the registry
+  endpoint times out from this VM); the investigation is recorded in
+  the experiment RESULTS.md.
 - Zero-Budget Sprint, Assignments 1 to 3 (2026-12-06, Mission
   Day 25 overnight session, suite 868 to 893): audit refresh
   (`docs/AUDIT_REFRESH_2026-12-06.md`); a transaction lifecycle for
