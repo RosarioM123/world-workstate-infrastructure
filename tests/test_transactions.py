@@ -1,0 +1,260 @@
+"""Tests for world.transactions: lifecycle, policy, and failure modes.
+
+Includes the mandate-required classes: reproducible regression tests
+for the lifecycle, adversarial tests (forged or mismatched receipts,
+duplicate proposals, illegal transitions), and failure-injection
+tests (executor crash mid-flight resolved by reconciliation,
+unreachable external record, concurrent executors).
+"""
+
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from world import World
+from world import transactions as tx
+
+
+@pytest.fixture()
+def world(tmp_path):
+    return World("tx-test", dir=tmp_path)
+
+
+def _proposed(world, tx_id="t1", payload=None, actor="agent-a"):
+    return tx.propose(
+        world, tx_id, "send_report", payload or {"to": "ic@example.com"},
+        actor=actor,
+    )
+
+
+def _authorized(world, tx_id="t1", **kw):
+    _proposed(world, tx_id, **{k: v for k, v in kw.items() if k in {"payload", "actor"}})
+    return tx.authorize(world, tx_id, actor="agent-a")
+
+
+def _executing(world, tx_id="t1"):
+    _authorized(world, tx_id)
+    return tx.begin_execution(world, tx_id, actor="agent-a")
+
+
+def _receipt(key, amount=10):
+    return {"idempotency_key": key, "status": "done", "amount": amount}
+
+
+# --- lifecycle regression tests -------------------------------------------
+
+
+def test_full_lifecycle(world):
+    rec = _proposed(world)
+    assert rec["status"] == tx.PROPOSED
+    assert rec["idempotency_key"] == "txkey-t1"
+    tx.authorize(world, "t1", actor="agent-a")
+    key = tx.begin_execution(world, "t1", actor="agent-a")
+    assert key == "txkey-t1"
+    tx.record_observation(world, "t1", _receipt(key), actor="agent-a")
+    out = tx.verify(world, "t1", lambda r, p: r["amount"] == 10, actor="agent-a")
+    assert out["status"] == tx.VERIFIED
+    out = tx.commit(world, "t1", actor="agent-a")
+    assert out["status"] == tx.COMMITTED
+    assert world.verify() is True
+
+
+def test_propose_rejects_duplicate_tx_id(world):
+    _proposed(world)
+    with pytest.raises(tx.TransactionError):
+        _proposed(world)
+
+
+def test_illegal_transitions_rejected(world):
+    _proposed(world)
+    with pytest.raises(tx.TransactionError):
+        tx.begin_execution(world, "t1", actor="agent-a")
+    with pytest.raises(tx.TransactionError):
+        tx.commit(world, "t1", actor="agent-a")
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(world, "t1", _receipt("txkey-t1"), actor="agent-a")
+
+
+def test_unknown_transaction_raises_keyerror(world):
+    with pytest.raises(KeyError):
+        tx.get_transaction(world, "nope")
+    with pytest.raises(KeyError):
+        tx.authorize(world, "nope", actor="agent-a")
+
+
+def test_abort_before_execution(world):
+    _proposed(world)
+    out = tx.abort(world, "t1", actor="agent-a", reason="no longer needed")
+    assert out["status"] == tx.ABORTED
+    assert out["abort_reason"] == "no longer needed"
+    with pytest.raises(tx.TransactionError):
+        tx.authorize(world, "t1", actor="agent-a")
+
+
+def test_failed_verification_goes_to_review_not_commit(world):
+    key = _executing(world)
+    tx.record_observation(world, "t1", _receipt(key, amount=999), actor="agent-a")
+    out = tx.verify(world, "t1", lambda r, p: r["amount"] == 10, actor="agent-a")
+    assert out["status"] == tx.NEEDS_REVIEW
+    with pytest.raises(tx.TransactionError):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def test_type_validation(world):
+    with pytest.raises(TypeError):
+        tx.propose(world, "t1", "k", payload="not-a-dict", actor="a")
+    with pytest.raises(TypeError):
+        tx.propose(world, 123, "k", {}, actor="a")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        tx.propose(world, "", "k", {}, actor="a")
+
+
+# --- authorization policy ---------------------------------------------------
+
+
+def test_requires_approval_needs_distinct_approver(world):
+    _proposed(world, payload={"requires_approval": True, "amount": 500})
+    with pytest.raises(tx.TransactionError):
+        tx.authorize(world, "t1", actor="agent-a")
+    with pytest.raises(tx.TransactionError):
+        tx.authorize(world, "t1", actor="agent-a", approver="agent-a")
+    out = tx.authorize(world, "t1", actor="agent-a", approver="human-1")
+    assert out["status"] == tx.AUTHORIZED
+    assert out["approver"] == "human-1"
+
+
+def test_no_approval_needed_by_default(world):
+    _proposed(world)
+    out = tx.authorize(world, "t1", actor="agent-a")
+    assert out["status"] == tx.AUTHORIZED
+
+
+# --- adversarial: receipts ---------------------------------------------------
+
+
+def test_receipt_with_wrong_key_rejected(world):
+    _executing(world)
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(
+            world, "t1", _receipt("txkey-other"), actor="agent-a"
+        )
+    assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
+
+
+def test_receipt_replay_for_second_transaction_rejected(world):
+    key1 = _executing(world, "t1")
+    _executing(world, "t2")
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(world, "t2", _receipt(key1), actor="agent-a")
+
+
+# --- failure injection: crash and reconciliation -----------------------------
+
+
+def test_reconcile_finds_receipt_without_reexecuting(world):
+    key = _executing(world)
+    external = {key: _receipt(key)}
+    outcome = tx.reconcile(world, "t1", external.get, actor="agent-b")
+    assert outcome == "observed"
+    rec = tx.get_transaction(world, "t1")
+    assert rec["status"] == tx.OBSERVED
+    assert rec["receipt"]["status"] == "done"
+    assert rec["attempts"] == 1
+
+
+def test_reconcile_absent_receipt_marks_retryable(world):
+    _executing(world)
+    outcome = tx.reconcile(world, "t1", lambda key: None, actor="agent-b")
+    assert outcome == "retryable"
+    rec = tx.get_transaction(world, "t1")
+    assert rec["status"] == tx.AUTHORIZED
+    assert rec["reconciliations"] == 1
+    key = tx.begin_execution(world, "t1", actor="agent-b")
+    assert key == "txkey-t1"
+    assert tx.get_transaction(world, "t1")["attempts"] == 2
+
+
+def test_reconcile_unreachable_external_goes_to_review(world):
+    _executing(world)
+
+    def boom(key):
+        raise ConnectionError("external record unreachable")
+
+    outcome = tx.reconcile(world, "t1", boom, actor="agent-b")
+    assert outcome == "unknown"
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+def test_reconcile_wrong_key_receipt_goes_to_review(world):
+    _executing(world)
+    outcome = tx.reconcile(
+        world, "t1", lambda key: _receipt("txkey-forged"), actor="agent-b"
+    )
+    assert outcome == "unknown"
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+def test_reconcile_requires_executing_state(world):
+    _proposed(world)
+    with pytest.raises(tx.TransactionError):
+        tx.reconcile(world, "t1", lambda key: None, actor="agent-b")
+
+
+# --- concurrency --------------------------------------------------------------
+
+
+def test_concurrent_begin_execution_exactly_one_wins(world):
+    _authorized(world)
+    results: list[str] = []
+    errors: list[Exception] = []
+
+    def worker():
+        try:
+            tx.begin_execution(world, "t1", actor="agent-x")
+            results.append("ok")
+        except Exception as e:  # noqa: BLE001 - collected for assertion
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 1
+    assert len(errors) == 5
+    assert all(isinstance(e, tx.TransactionError) for e in errors)
+    assert tx.get_transaction(world, "t1")["attempts"] == 1
+
+
+def test_concurrent_proposals_exactly_one_wins(world):
+    results: list[str] = []
+    errors: list[Exception] = []
+
+    def worker():
+        try:
+            _proposed(world)
+            results.append("ok")
+        except Exception as e:  # noqa: BLE001 - collected for assertion
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 1
+    assert len(errors) == 5
+    assert world.verify() is True
+
+
+def test_history_records_every_transition(world):
+    key = _executing(world)
+    tx.record_observation(world, "t1", _receipt(key), actor="agent-a")
+    tx.verify(world, "t1", lambda r, p: True, actor="agent-a")
+    tx.commit(world, "t1", actor="agent-a")
+    notes = [row["note"] for row in world.history()]
+    assert any("propose transaction t1" in n for n in notes)
+    assert any("commit transaction t1" in n for n in notes)
+    assert world.verify() is True
