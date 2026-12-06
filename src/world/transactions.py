@@ -126,6 +126,33 @@ def list_transactions(world: World | str) -> list[dict[str, Any]]:
     return [copy.deepcopy(records[k]) for k in sorted(records)]
 
 
+#: Statuses a successor agent still needs to know about. Committed and
+#: aborted transactions are history: their outcomes are already in the
+#: handoff state (or the action never happened), so the continuation
+#: packet does not carry them.
+NON_TERMINAL_STATUSES = frozenset({PROPOSED, AUTHORIZED, EXECUTING, NEEDS_REVIEW})
+
+
+def live_transactions(
+    world: World | str, *, version: int | None = None
+) -> list[dict[str, Any]]:
+    """Non-terminal transaction records at a version, for the packet.
+
+    A successor agent reading only a continuation packet cannot
+    reconcile an interrupted action it cannot see. These records
+    (tx id, kind, payload, idempotency key, status, receipt when
+    observed) are what it needs to reconcile instead of re-executing.
+    The records are copies of the stored rows at the pinned version.
+    """
+    w = _coerce_world(world)
+    records = _records(w.state(version=version))
+    return [
+        copy.deepcopy(records[k])
+        for k in sorted(records)
+        if records[k].get("status") in NON_TERMINAL_STATUSES
+    ]
+
+
 def _mutate(
     world: World,
     tx_id: str,

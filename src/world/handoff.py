@@ -41,6 +41,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .core import World
+from .transactions import live_transactions
 
 __all__ = [
     "AgentState",
@@ -1239,6 +1240,7 @@ def packet_from_state(
     state_version: int,
     world_name: str = "",
     rejected: list[dict[str, Any]] | None = None,
+    transactions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the provider-neutral continuation packet for a handoff state.
 
@@ -1256,6 +1258,19 @@ def packet_from_state(
     ``claims`` and ``sources`` as their stored dicts, so a
     successor sees confidence, verification status, stances, and
     content hashes, not just conclusions.
+
+    When ``transactions`` is passed (the shipped
+    :func:`continuation_packet` passes the world's non-terminal
+    transactions at the pinned version), the packet also carries
+    them under ``transactions``: tx id, kind, payload, idempotency
+    key, status, and receipt when observed. A successor that cannot
+    see an in-flight transaction cannot reconcile it, and the
+    Assignment 4 experiment measured exactly that loss (packet VCR
+    0.8889 in Phase A, the two transaction elements scoring 0).
+    Terminal transactions (committed, aborted) are not carried:
+    their outcomes are already in the handoff state, or the action
+    never happened. When ``transactions`` is None the key is absent,
+    so direct ``packet_from_state`` callers keep the old shape.
 
     One field is a derived view, not a stored entity:
 
@@ -1350,7 +1365,7 @@ def packet_from_state(
         next_action = str(remaining[0]["title"])
     else:
         next_action = None
-    return {
+    packet: dict[str, Any] = {
         "format": PACKET_FORMAT,
         "world": world_name,
         "state_version": int(state_version),
@@ -1368,6 +1383,9 @@ def packet_from_state(
         "known_errors": known_errors,
         "next_action": next_action,
     }
+    if transactions is not None:
+        packet["transactions"] = [dict(t) for t in transactions]
+    return packet
 
 
 def continuation_packet(
@@ -1405,6 +1423,7 @@ def continuation_packet(
         state_version=state_version,
         world_name=w.name,
         rejected=rejected,
+        transactions=live_transactions(w, version=state_version),
     )
 
 
