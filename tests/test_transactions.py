@@ -24,13 +24,18 @@ def world(tmp_path):
 
 def _proposed(world, tx_id="t1", payload=None, actor="agent-a"):
     return tx.propose(
-        world, tx_id, "send_report", payload or {"to": "ic@example.com"},
+        world,
+        tx_id,
+        "send_report",
+        payload or {"to": "ic@example.com"},
         actor=actor,
     )
 
 
 def _authorized(world, tx_id="t1", **kw):
-    _proposed(world, tx_id, **{k: v for k, v in kw.items() if k in {"payload", "actor"}})
+    _proposed(
+        world, tx_id, **{k: v for k, v in kw.items() if k in {"payload", "actor"}}
+    )
     return tx.authorize(world, tx_id, actor="agent-a")
 
 
@@ -137,9 +142,7 @@ def test_no_approval_needed_by_default(world):
 def test_receipt_with_wrong_key_rejected(world):
     _executing(world)
     with pytest.raises(tx.TransactionError):
-        tx.record_observation(
-            world, "t1", _receipt("txkey-other"), actor="agent-a"
-        )
+        tx.record_observation(world, "t1", _receipt("txkey-other"), actor="agent-a")
     assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
 
 

@@ -167,8 +167,7 @@ def _mutate(
             continue
         return copy.deepcopy(updated)
     raise TransactionError(
-        f"transaction {tx_id!r} stayed contended after "
-        f"{_MAX_WRITE_ATTEMPTS} attempts"
+        f"transaction {tx_id!r} stayed contended after {_MAX_WRITE_ATTEMPTS} attempts"
     ) from last_error
 
 
@@ -238,8 +237,7 @@ def propose(
             continue
         return copy.deepcopy(record)
     raise TransactionError(
-        f"transaction {tx_id!r} stayed contended after "
-        f"{_MAX_WRITE_ATTEMPTS} attempts"
+        f"transaction {tx_id!r} stayed contended after {_MAX_WRITE_ATTEMPTS} attempts"
     ) from last_error
 
 
@@ -264,13 +262,9 @@ def authorize(
     def change(record: dict[str, Any]) -> dict[str, Any]:
         if record["payload"].get("requires_approval"):
             if approver is None:
-                raise TransactionError(
-                    f"transaction {tx_id!r} requires an approver"
-                )
+                raise TransactionError(f"transaction {tx_id!r} requires an approver")
             if approver == record["actor"]:
-                raise TransactionError(
-                    "approver must differ from the proposing actor"
-                )
+                raise TransactionError("approver must differ from the proposing actor")
             record["approver"] = approver
         return _move(record, AUTHORIZED)
 
@@ -355,7 +349,10 @@ def commit(world: World | str, tx_id: str, *, actor: str) -> dict[str, Any]:
     _require_str(actor, "actor")
     w = _coerce_world(world)
     return _mutate(
-        w, tx_id, actor, f"commit transaction {tx_id}",
+        w,
+        tx_id,
+        actor,
+        f"commit transaction {tx_id}",
         lambda record: _move(record, COMMITTED),
     )
 
@@ -424,9 +421,11 @@ def reconcile(
         )
     try:
         receipt = lookup(str(current["idempotency_key"]))
-    except Exception:
+    except Exception:  # noqa: BLE001 - any lookup failure means unknown
         flag_for_review(
-            w, tx_id, actor=actor,
+            w,
+            tx_id,
+            actor=actor,
             reason="reconciliation lookup failed; outcome unknown",
         )
         return "unknown"
@@ -435,7 +434,9 @@ def reconcile(
             receipt.get("idempotency_key") != current["idempotency_key"]
         ):
             flag_for_review(
-                w, tx_id, actor=actor,
+                w,
+                tx_id,
+                actor=actor,
                 reason="reconciliation found a receipt with a wrong key",
             )
             return "unknown"
