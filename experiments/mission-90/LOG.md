@@ -2151,3 +2151,33 @@ both now clean up, with a regression test.
 Wrap-up: debt items L-9, L-10, L-13, T-14, D-10 closed
 (16 of the original 26 remain open, all gated or decisions).
 Gated items untouched; Prompt 9 not started.
+
+## Day 25 - 2026-12-05 night (Prompt 9 kickoff, Priorities 1 and 2)
+
+Rosario issued the Prompt 9 Verifiable Continuity Layer spec the
+same night the strategy amendment landed, and the kickoff session
+ran it on branch `mission/day-25-prompt9`, baseline 841 green.
+Full detail in the prompt-sequence log, Day 25 section.
+
+Priority 1 (evidence-backed state): first-class Source, Claim,
+Artifact, and VerificationResult entities as additive AgentState
+sections, with content hashes, attribution, claim confidence and
+integrity-only verification status, evidence stance (contradictory
+evidence is now expressible), typed source links, and
+decision-to-claim links. Old states load unchanged, pinned by
+test. 13 new tests.
+
+Priority 2 (invalidation and dependency propagation): new
+world.impact module (dependency graph, transitive impact,
+challenge_evidence preserving the original byte for byte) and
+the evidence_challenged support status in provenance and the
+research challenge report, so no challenged conclusion stays
+silently verified. 14 new tests across impact and challenge
+queries.
+
+Suite 841 to 868, all passing. Remaining Prompt 9 priorities
+(3 signed events and authenticated actors, 4 policy enforcement,
+5 and 6 interoperability, 7 benchmark, 8 formal verification,
+9 product validation) are later sessions; live model runs stay
+credential-gated and design-partner outreach needs Rosario's
+per-contact approval.

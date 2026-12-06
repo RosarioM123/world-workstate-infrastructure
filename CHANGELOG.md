@@ -7,6 +7,29 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Prompt 9, Priorities 1 and 2 (2026-12-05, Mission Day 25, suite
+  841 to 868): the evidence model. First-class `Source`, `Claim`,
+  `Artifact`, and `VerificationResult` entities join the handoff
+  state as additive sections (pre-Prompt 9 states load with them
+  empty). Sources and artifacts carry SHA-256 content hashes
+  (`world.content_hash_for`); claims carry confidence, an
+  integrity-only verification status, supersession history, and
+  asserter attribution; evidence items gain a `stance`
+  (`supports`, `contradicts`, `context`) and an optional typed
+  `source_id`; decisions gain `claim_ids`. `validate_state`
+  enforces the new graph (unique ids, links resolve, verification
+  subjects resolve, tasks may serve claims). New `world.impact`
+  module: `dependency_graph`, `impact_of_evidence`,
+  `impact_of_claim`, and `challenge_evidence`, which preserves
+  the challenged item byte for byte, records the contradiction
+  beside it, and flags affected claims contested and disputed.
+  Support queries (`unsupported_conclusions`,
+  `thesis_challenge_report`, `explain_decision`) report live
+  decisions resting on contradicted evidence as
+  `evidence_challenged`; the continuation packet carries claims
+  and sources verbatim. Model and limitations:
+  `docs/EVIDENCE_MODEL.md`. Verification in this layer records
+  integrity checks only, never factual truth.
 - Prompt 8, new factors (2026-12-05, Mission Day 24c evening mega
   session, suite 827 to 841). Performance: a core benchmark
   yardstick (`experiments/perf/bench_core.py`, results recorded in

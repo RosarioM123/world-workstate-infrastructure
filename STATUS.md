@@ -4,14 +4,18 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-05** (Mission Day 24c evening mega session,
-Prompt 8 new factors: performance, reliability, observability,
-compatibility). **Version:** 0.1.0.
+**Updated 2026-12-05** (Mission Day 25 night session, Prompt 9
+kickoff: Priorities 1 and 2, the evidence model and invalidation
+propagation; before it, Day 24c evening mega session, Prompt 8
+new factors). **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 841 passing, 0 failing (full suite run locally
-2026-12-05, Python 3.12.3; Day 24c added 14 tests: the
+**Tests:** 868 passing, 0 failing (full suite run locally
+2026-12-05, Python 3.12.3; Day 25 added 27 tests: the evidence
+model entities and their validation graph, the impact and
+challenge propagation rules, and the challenged-evidence support
+queries. Day 24c added 14 tests: the
 redact_field single-connection scan, shaped storage-error 500s
 on read and write routes, file-copy backup and restore,
 verify_report diagnostics, REJECTED-verdict logging, the
