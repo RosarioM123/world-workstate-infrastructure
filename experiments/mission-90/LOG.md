@@ -2181,3 +2181,41 @@ Suite 841 to 868, all passing. Remaining Prompt 9 priorities
 9 product validation) are later sessions; live model runs stay
 credential-gated and design-partner outreach needs Rosario's
 per-contact approval.
+
+## Day 25 overnight - 2026-12-06 (Zero-Budget Sprint, Assignments 1 to 3)
+
+Rosario moved the Dec 6 7 AM work into the night (hard stop 04:00
+ET) and issued the Engineering Mandate the same evening. This
+session waited for the Prompt 9 kickoff to land (main f45b892,
+suite 868, baseline re-verified green) before touching the tree.
+
+Assignment 1: audit refresh against the Day 24c tree, committed as
+docs/AUDIT_REFRESH_2026-12-06.md. Headline gaps: no first-class
+record of external actions, single shared server key, snapshot-per-
+version storage growth.
+
+Mandate workflow applied: GitHub Issue #35 defines the transaction
+problem, hypothesis, and acceptance criteria (created via the API).
+
+Assignment 2: src/world/transactions.py (durable lifecycle on the
+existing ledger and its idempotency keys, optimistic concurrency,
+approval separation, receipt key matching, three-outcome
+reconciliation) with 19 tests, then the preregistered experiment:
+10,000 seeded scenarios against a simulated external system. WORLD
+arm: 0 duplicates, recovery correct on all 6,974 fault scenarios,
+11.64 ms mean. Naive arm: 4,964 duplicates (0.4964), recovery
+0.2882, 0.21 ms. Concurrency batch 200 scenarios, 0 duplicates.
+Two harness failures found and fixed en route (thread-unsafe double
+silently miscounting; quadratic snapshot growth forcing batch
+worlds), both written up in the experiment RESULTS.md.
+
+Assignment 3: evidence graph experiment over the kickoff's impact
+machinery. Exact ground-truth set equality in 100 of 100 seeded
+challenges across 200 to 10,000 entities; challenge_evidence at
+146.8 ms at 10,000 entities recorded as the first measured
+bottleneck in the evidence machinery.
+
+Suite 868 to 893, all passing; ruff, format, and mypy clean on the
+new code. Remaining sprint work: Assignment 4 (cross-model, scripted
+then Ollama) and Assignment 5 (CI automation, including naming the
+red CI job), then the Strategic Research Sprint report.

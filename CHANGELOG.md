@@ -7,6 +7,26 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Zero-Budget Sprint, Assignments 1 to 3 (2026-12-06, Mission
+  Day 25 overnight session, suite 868 to 893): audit refresh
+  (`docs/AUDIT_REFRESH_2026-12-06.md`); a transaction lifecycle for
+  external agent actions (`world.transactions`: Proposed,
+  Authorized, Executing, Observed, Verified, Committed, with
+  idempotency keys, approval separation, receipt key matching, and
+  reconciliation against the external receipt record; Issue #35);
+  and two measured experiments. Transaction experiment
+  (`experiments/sprint-txn`, simulated): 10,000 seeded failure
+  scenarios, WORLD arm 0 duplicate actions and recovery correct on
+  all 6,974 fault scenarios at 11.64 ms mean per scenario, naive
+  retry baseline 4,964 duplicates (0.4964) and 0.2882 recovery at
+  0.21 ms; 200-scenario concurrency batch, 0 duplicates. Evidence
+  experiment (`experiments/sprint-evidence`, synthetic): impact
+  propagation matched an independent ground-truth closure exactly
+  in 100 of 100 seeded challenges across graphs of 200 to 10,000
+  entities; `challenge_evidence` at 146.8 ms at 10,000 entities is
+  recorded as the evidence machinery's first measured bottleneck.
+  No universal exactly-once is claimed; the transaction guarantee
+  requires a cooperating external system.
 - Prompt 9, Priorities 1 and 2 (2026-12-05, Mission Day 25, suite
   841 to 868): the evidence model. First-class `Source`, `Claim`,
   `Artifact`, and `VerificationResult` entities join the handoff

@@ -4,15 +4,19 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-05** (Mission Day 25 night session, Prompt 9
-kickoff: Priorities 1 and 2, the evidence model and invalidation
-propagation; before it, Day 24c evening mega session, Prompt 8
-new factors). **Version:** 0.1.0.
+**Updated 2026-12-06** (Mission Day 25 overnight session,
+Zero-Budget Sprint Assignments 1 to 3: audit refresh, transaction
+lifecycle and its 10,000-scenario experiment, evidence graph
+experiment; before it, the Prompt 9 kickoff and Day 24c).
+**Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 868 passing, 0 failing (full suite run locally
-2026-12-05, Python 3.12.3; Day 25 added 27 tests: the evidence
+**Tests:** 893 passing, 0 failing (full suite run locally
+2026-12-06, Python 3.12.3; the overnight sprint session added 25
+tests: 19 for the transaction lifecycle (regression, adversarial,
+failure-injection, concurrency) and 6 pinning the experiment's
+test-double contract. Day 25 kickoff added 27 tests: the evidence
 model entities and their validation graph, the impact and
 challenge propagation rules, and the challenged-evidence support
 queries. Day 24c added 14 tests: the
