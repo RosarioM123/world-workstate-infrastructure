@@ -348,6 +348,9 @@ def test_provenance_on_id_less_state(tmp_path, monkeypatch):
         "assumptions": {},
         "evidence": {},
         "tasks": {},
+        "sources": {},
+        "claims": {},
+        "artifacts": {},
     }
     with pytest.raises(KeyError):
         explain_decision(w, "")

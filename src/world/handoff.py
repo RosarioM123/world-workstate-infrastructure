@@ -1252,13 +1252,18 @@ def packet_from_state(
     free-text handoffs lose, so a continuation bundle that dropped
     them would repeat that loss.
 
-    Two fields are derived views, not stored entities:
+    The packet also carries the Prompt 9 sections verbatim:
+    ``claims`` and ``sources`` as their stored dicts, so a
+    successor sees confidence, verification status, stances, and
+    content hashes, not just conclusions.
 
-    - ``artifacts`` lists references to external artifacts as recorded
-      in evidence ``source`` strings, deduplicated in first-seen order.
-      WORLD stores the reference, not the artifact; there is no typed
-      Artifact entity (Prompt 3 deferred it, see
-      docs/DATA_MODEL_PROPOSAL.md section 8).
+    One field is a derived view, not a stored entity:
+
+    - ``artifacts`` lists the state's :class:`Artifact` entities
+      when it has any; otherwise it falls back to references to
+      external artifacts as recorded in evidence ``source``
+      strings, deduplicated in first-seen order. Either way WORLD
+      stores the reference, not the artifact bytes.
     - ``known_errors`` collects blocked tasks, invalidated
       assumptions, and REJECTED proposals (``rejected`` rows from
       ``World.history``, each with ``seq``, ``actor``, ``note``). A
@@ -1301,10 +1306,13 @@ def packet_from_state(
     for e in state.evidence:
         if e.source:
             seen_sources.setdefault(e.source, []).append(e.id)
-    artifacts = [
-        {"reference": source, "evidence_ids": ids}
-        for source, ids in seen_sources.items()
-    ]
+    if state.artifacts:
+        artifacts: list[dict[str, Any]] = [a.to_dict() for a in state.artifacts]
+    else:
+        artifacts = [
+            {"reference": source, "evidence_ids": ids}
+            for source, ids in seen_sources.items()
+        ]
     dependencies: dict[str, Any] = {
         "tasks": {
             t.id: {"parent_id": t.parent_id, "depends_on": list(t.depends_on)}
@@ -1352,6 +1360,8 @@ def packet_from_state(
         "decisions": [d.to_dict() for d in state.decisions],
         "assumptions": [a.to_dict() for a in state.assumptions],
         "evidence": [e.to_dict() for e in state.evidence],
+        "claims": [c.to_dict() for c in state.claims],
+        "sources": [s.to_dict() for s in state.sources],
         "unresolved_questions": list(state.open_questions),
         "artifacts": artifacts,
         "dependencies": dependencies,
@@ -1445,9 +1455,25 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if not packet["evidence"]:
         lines.append("  (none)")
     for e in packet["evidence"]:
+        stance = f" [{e['stance']}]" if e["stance"] != "supports" else ""
         lines.append(
-            f"  - [{e['id']}, {e['kind']}] {e['claim']} (source: {e['source']})"
+            f"  - [{e['id']}, {e['kind']}] {e['claim']} (source: {e['source']}){stance}"
         )
+    lines.append("Claims:")
+    if not packet["claims"]:
+        lines.append("  (none)")
+    for c in packet["claims"]:
+        ev = f" (evidence: {', '.join(c['evidence_ids'])})" if c["evidence_ids"] else ""
+        lines.append(
+            f"  - [{c['id']}, {c['status']}, confidence {c['confidence']}, "
+            f"verification {c['verification']}] {c['text']}{ev}"
+        )
+    lines.append("Sources:")
+    if not packet["sources"]:
+        lines.append("  (none)")
+    for s in packet["sources"]:
+        digest = f" (sha256: {s['content_hash'][:12]}...)" if s["content_hash"] else ""
+        lines.append(f"  - [{s['id']}, {s['kind']}] {s['reference']}{digest}")
     lines.append("Assumptions:")
     if not packet["assumptions"]:
         lines.append("  (none)")
@@ -1468,7 +1494,12 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if not packet["artifacts"]:
         lines.append("  (none)")
     for a in packet["artifacts"]:
-        lines.append(f"  - {a['reference']} (evidence: {', '.join(a['evidence_ids'])})")
+        if "reference" in a:
+            lines.append(
+                f"  - {a['reference']} (evidence: {', '.join(a['evidence_ids'])})"
+            )
+        else:
+            lines.append(f"  - [{a['id']}, {a['kind']}] {a['location']}")
     lines.append("Dependencies:")
     if not packet["dependencies"]["tasks"] and not packet["dependencies"]["decisions"]:
         lines.append("  (none)")

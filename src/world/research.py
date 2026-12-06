@@ -185,18 +185,42 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
 
     Mirrors :func:`world.provenance.unsupported_conclusions` over a
     single state snapshot instead of a loaded world: ``"supported"``,
-    ``"no_evidence"``, ``"evidence_missing"``, or
+    ``"no_evidence"``, ``"evidence_missing"``,
+    ``"evidence_challenged"``, or
     ``"weakened_by_invalidated_assumption"``. Non-live decisions
     (superseded, reversed) are not judged here; callers skip them.
     """
-    if not decision.evidence_ids:
+    from .provenance import _challenged_evidence
+
+    claims_by_id = {c.id: c for c in state.claims if c.id}
+    cited: list[str] = list(decision.evidence_ids)
+    for cid in decision.claim_ids:
+        claim = claims_by_id.get(cid)
+        if claim is not None:
+            cited.extend(claim.evidence_ids)
+    if not cited:
         return "no_evidence", "decision cites no evidence"
     evidence_ids = {e.id for e in state.evidence if e.id}
-    missing = [eid for eid in decision.evidence_ids if eid not in evidence_ids]
+    missing: list[str] = []
+    for eid in cited:
+        if eid not in evidence_ids and eid not in missing:
+            missing.append(eid)
     if missing:
         return (
             "evidence_missing",
             "cited evidence no longer in state: " + ", ".join(missing),
+        )
+    challenged_map = _challenged_evidence(state)
+    challenged = [
+        f"{eid} (contradicted by {challenger} on claim {claim_id})"
+        for eid in dict.fromkeys(cited)
+        if (hit := challenged_map.get(eid)) is not None
+        for challenger, claim_id in [hit]
+    ]
+    if challenged:
+        return (
+            "evidence_challenged",
+            "cited evidence is contradicted: " + "; ".join(challenged),
         )
     invalidated = {
         a.validated_by

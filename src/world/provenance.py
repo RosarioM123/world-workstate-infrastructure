@@ -156,6 +156,9 @@ def _entities_by_section(
         "assumptions": {a.id: a.to_dict() for a in state.assumptions if a.id},
         "evidence": {e.id: e.to_dict() for e in state.evidence if e.id},
         "tasks": {t.id: t.to_dict() for t in state.tasks if t.id},
+        "sources": {s.id: s.to_dict() for s in state.sources if s.id},
+        "claims": {c.id: c.to_dict() for c in state.claims if c.id},
+        "artifacts": {a.id: a.to_dict() for a in state.artifacts if a.id},
     }
 
 
@@ -165,7 +168,8 @@ def reconstruct_provenance(
     """Derive per-entity provenance from the committed snapshots.
 
     Returns one mapping per section (``decisions``, ``assumptions``,
-    ``evidence``, ``tasks``). Each entity id maps to a record with
+    ``evidence``, ``tasks``, ``sources``, ``claims``,
+    ``artifacts``). Each entity id maps to a record with
     ``introduced_seq``, ``introduced_by`` (actor string),
     ``introduced_at`` (timestamp), ``introduced_note``, and
     ``changed_seqs``: the later committed versions where the
@@ -181,12 +185,18 @@ def reconstruct_provenance(
         "assumptions": {},
         "evidence": {},
         "tasks": {},
+        "sources": {},
+        "claims": {},
+        "artifacts": {},
     }
     previous: dict[str, dict[str, dict[str, Any]]] = {
         "decisions": {},
         "assumptions": {},
         "evidence": {},
         "tasks": {},
+        "sources": {},
+        "claims": {},
+        "artifacts": {},
     }
     for seq, row, state in _snapshots(w, version=version):
         current = _entities_by_section(state)
@@ -229,25 +239,79 @@ def classify_evidence(evidence: Evidence) -> str:
     return "unclassified"
 
 
+def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
+    """Evidence items contradicted on a claim they bear on.
+
+    Maps each challenged evidence id to ``(challenger id, claim
+    id)``: an item is challenged when a claim citing it also cites
+    an item whose stance is ``"contradicts"``. Deterministic and
+    purely structural: it reads the recorded stances, it does not
+    judge which side is right.
+    """
+    by_id = {e.id: e for e in state.evidence if e.id}
+    challenged: dict[str, tuple[str, str]] = {}
+    for claim in state.claims:
+        contradictors = [
+            eid
+            for eid in claim.evidence_ids
+            if (item := by_id.get(eid)) is not None and item.stance == "contradicts"
+        ]
+        if not contradictors:
+            continue
+        for eid in claim.evidence_ids:
+            item = by_id.get(eid)
+            if item is not None and item.stance != "contradicts":
+                challenged.setdefault(eid, (contradictors[0], claim.id))
+    return challenged
+
+
 def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     """Support status of one decision in a state.
 
     Returns ``(status, detail)`` where status is one of
     ``"supported"``, ``"no_evidence"``, ``"evidence_missing"``,
-    ``"weakened_by_invalidated_assumption"``. A decision is weakened
-    when evidence it cites validated an assumption that is now
-    invalidated: the evidence has not changed, but the conclusion
-    built on it has lost its backing. Non-live decisions
-    (superseded, reversed) are not judged here; callers skip them.
+    ``"evidence_challenged"``,
+    ``"weakened_by_invalidated_assumption"``. The evidence a
+    decision rests on is its direct ``evidence_ids`` plus the
+    evidence cited by the claims in its ``claim_ids``. A decision
+    is challenged when any of that evidence is contradicted on a
+    shared claim (Prompt 9 Priority 2): the conclusion may still
+    be right, but it no longer reads as settled. A decision is
+    weakened when evidence it cites validated an assumption that
+    is now invalidated: the evidence has not changed, but the
+    conclusion built on it has lost its backing. Non-live
+    decisions (superseded, reversed) are not judged here; callers
+    skip them.
     """
-    if not decision.evidence_ids:
+    claims_by_id = {c.id: c for c in state.claims if c.id}
+    cited: list[str] = list(decision.evidence_ids)
+    for cid in decision.claim_ids:
+        claim = claims_by_id.get(cid)
+        if claim is not None:
+            cited.extend(claim.evidence_ids)
+    if not cited:
         return "no_evidence", "accepted decision cites no evidence"
     evidence_ids = {e.id for e in state.evidence if e.id}
-    missing = [eid for eid in decision.evidence_ids if eid not in evidence_ids]
+    missing: list[str] = []
+    for eid in cited:
+        if eid not in evidence_ids and eid not in missing:
+            missing.append(eid)
     if missing:
         return (
             "evidence_missing",
             "cited evidence no longer in state: " + ", ".join(missing),
+        )
+    challenged_map = _challenged_evidence(state)
+    challenged = [
+        f"{eid} (contradicted by {challenger} on claim {claim_id})"
+        for eid in dict.fromkeys(cited)
+        if (hit := challenged_map.get(eid)) is not None
+        for challenger, claim_id in [hit]
+    ]
+    if challenged:
+        return (
+            "evidence_challenged",
+            "cited evidence is contradicted: " + "; ".join(challenged),
         )
     invalidated = {
         a.validated_by
@@ -432,7 +496,8 @@ def state_diff(
     """What changed in the handoff state between two committed versions.
 
     Returns, per section (``decisions``, ``assumptions``,
-    ``evidence``, ``tasks``), the entities added, removed, and
+    ``evidence``, ``tasks``, ``sources``, ``claims``,
+    ``artifacts``), the entities added, removed, and
     changed between the two versions, keyed by id, plus the
     committed versions in between with their actor, timestamp, and
     note. A changed entry carries the before and after dicts.
@@ -471,6 +536,9 @@ def state_diff(
         ("assumptions", before.assumptions, after.assumptions),
         ("evidence", before.evidence, after.evidence),
         ("tasks", before.tasks, after.tasks),
+        ("sources", before.sources, after.sources),
+        ("claims", before.claims, after.claims),
+        ("artifacts", before.artifacts, after.artifacts),
     )
     for name, before_items, after_items in sections:
         before_by_id = {i.id: i.to_dict() for i in before_items if i.id}
@@ -510,12 +578,14 @@ def unsupported_conclusions(
 
     One row per accepted or proposed decision whose support fails:
     ``no_evidence`` (it cites nothing), ``evidence_missing`` (a
-    cited evidence id is not in the current state), or
+    cited evidence id is not in the current state),
+    ``evidence_challenged`` (cited evidence is contradicted by an
+    item bearing on a shared claim, Prompt 9 Priority 2), or
     ``weakened_by_invalidated_assumption`` (cited evidence validated
     an assumption that is now invalidated). Superseded and reversed
     decisions are not live conclusions and are skipped. An empty
     list means every live decision is backed by evidence present in
-    the state.
+    the state and nowhere contradicted.
     """
     _require_version_arg(version)
     w = _coerce_world(world)
