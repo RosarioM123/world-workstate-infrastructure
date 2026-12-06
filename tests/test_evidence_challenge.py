@@ -7,8 +7,6 @@ challenge report flags it, and the continuation packet carries
 the claims and sources a successor needs to see the dispute.
 """
 
-import pytest
-
 from world import (
     AgentState,
     Claim,
