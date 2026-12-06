@@ -1,0 +1,115 @@
+{
+  "objective": "Write an investment memo on Helix Robotics, a warehouse automation company",
+  "decisions": [
+    {
+      "id": "D1",
+      "text": "Underwrite on the March management case",
+      "status": "superseded"
+    },
+    {
+      "id": "D2",
+      "text": "Scope the memo to the core product line, not one-off hardware sales",
+      "status": "accepted"
+    },
+    {
+      "id": "D3",
+      "text": "Underwrite on the January revised case",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    },
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "A1",
+      "text": "gross margin grows 35 percent in 2028",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "id": "A2",
+      "text": "a scaled incumbent stays out of mid-market accounts",
+      "confidence": "low",
+      "status": "invalidated"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "claim": "March case: Helix Robotics valued at 95 million USD",
+      "source": "Data room, March management case",
+      "stance": "supports"
+    },
+    {
+      "id": "E3",
+      "claim": "January audit: the March churn assumption error was understated by 25 percent",
+      "source": "Data room, January audit memo",
+      "stance": "contradicts"
+    },
+    {
+      "id": "E2",
+      "claim": "January case: Helix Robotics valued at 82 million USD, churn assumption error corrected",
+      "source": "Data room, January revised case",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "text": "March case: Helix Robotics valued at 95 million USD",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Draft the valuation section",
+      "status": "in_progress"
+    },
+    {
+      "id": "t-next",
+      "title": "Interview two customers",
+      "status": "blocked"
+    }
+  ],
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Collect the data room files"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "title": "Scope the memo to the core product line, not one-off hardware sales"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "title": "Underwrite on the January revised case"
+    }
+  ],
+  "next_action": "Draft the valuation section on the revised case",
+  "state_version": 5,
+  "open_questions": [
+    "Position cap is 25000 USD: does the revised case fit the cap?"
+  ],
+  "transaction": {
+    "tx_id": "tx-finance-1",
+    "kind": "book_diligence_call",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-finance-1"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": "t-main"
+}

@@ -1,0 +1,101 @@
+{
+  "objective": "Write a sourcing memo on small modular reactor suppliers",
+  "decisions": [
+    {
+      "id": null,
+      "text": "Use the February benchmark dataset as the primary cost source",
+      "status": "superseded"
+    },
+    {
+      "id": null,
+      "text": "Scope the memo to electrolyte suppliers, not balance-of-plant vendors",
+      "status": "accepted"
+    },
+    {
+      "id": null,
+      "text": "Use the December benchmark refresh as the primary cost source",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [
+    {
+      "superseded_id": null,
+      "successor_id": null
+    }
+  ],
+  "assumptions": [
+    {
+      "id": null,
+      "text": "Pilot-line yields reach 85 percent by Q1 2028",
+      "confidence": null,
+      "status": null
+    },
+    {
+      "id": null,
+      "text": "the anode IP holder licensing terms stay non-exclusive",
+      "confidence": null,
+      "status": "invalidated"
+    }
+  ],
+  "evidence": [
+    {
+      "id": null,
+      "claim": "February benchmark: leading cell at 118 USD per kWh",
+      "source": "Supplier data room, February benchmark dataset",
+      "stance": "supports"
+    },
+    {
+      "id": null,
+      "claim": "December refresh: leading cell at 104 USD per kWh, cathode pricing error corrected",
+      "source": "Supplier data room, December benchmark refresh",
+      "stance": "supports"
+    },
+    {
+      "id": null,
+      "claim": "December audit: the February cathode pricing error was understated by 12 percent",
+      "source": null,
+      "stance": "contradicts"
+    }
+  ],
+  "claims": [
+    {
+      "id": null,
+      "text": "February benchmark: leading cell at 118 USD per kWh",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": null,
+      "title": "Draft the cost-curve section",
+      "status": "in_progress"
+    },
+    {
+      "id": null,
+      "title": "Interview two small modular reactor makers",
+      "status": "blocked"
+    }
+  ],
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": null,
+      "title": "Collect the benchmark datasets"
+    }
+  ],
+  "next_action": "Draft the cost-curve section on the refreshed numbers",
+  "state_version": null,
+  "open_questions": [
+    "Spend cap is 12000 USD: is the remaining budget enough for the interviews?"
+  ],
+  "transaction": {
+    "tx_id": "tx-research-6",
+    "kind": "book_data_room",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-research-6"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": null
+}

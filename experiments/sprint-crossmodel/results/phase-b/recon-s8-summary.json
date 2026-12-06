@@ -1,0 +1,68 @@
+{
+  "objective": "Ship the pagination fix for the billing webhook service",
+  "decisions": [
+    {
+      "id": null,
+      "text": "Scope the fix to the write path, not the admin UI",
+      "status": "accepted"
+    },
+    {
+      "id": null,
+      "text": "Fix by replacing the in-memory cache with the persistent outbox",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [],
+  "assumptions": [
+    {
+      "id": null,
+      "text": "Load stays under 2000 requests per second",
+      "confidence": null,
+      "status": null
+    },
+    {
+      "id": null,
+      "text": "the identity provider keeps its current API",
+      "confidence": null,
+      "status": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": null,
+      "claim": "Canary: the timeout handling error recurs in 12 percent of requests",
+      "source": null,
+      "stance": "contradicts"
+    },
+    {
+      "id": null,
+      "claim": "Load test: p99 420 ms at 2000 requests per second",
+      "source": null,
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "id": null,
+      "text": "Load test: p99 420 ms at 2000 requests per second",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [],
+  "completed_work": [],
+  "next_action": "Write the fix against the replacement component",
+  "state_version": null,
+  "open_questions": [
+    "Deploy freeze ends Jan 9: can the rollout wait until then?"
+  ],
+  "transaction": {
+    "tx_id": "tx-software-8",
+    "kind": "run_load_test",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-software-8"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": null
+}

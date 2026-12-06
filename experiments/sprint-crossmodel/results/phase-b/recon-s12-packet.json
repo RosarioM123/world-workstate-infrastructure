@@ -1,0 +1,115 @@
+{
+  "objective": "Write a sourcing memo on small modular reactor suppliers",
+  "decisions": [
+    {
+      "id": "D1",
+      "text": "Use the April teardown dataset as the primary cost source",
+      "status": "superseded"
+    },
+    {
+      "id": "D2",
+      "text": "Scope the memo to cell makers, not system installers",
+      "status": "accepted"
+    },
+    {
+      "id": "D3",
+      "text": "Use the February teardown refresh as the primary cost source",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    },
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "A1",
+      "text": "Pilot-line yields reach 85 percent by Q3 2027",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "id": "A2",
+      "text": "the anode IP holder licensing terms stay non-exclusive",
+      "confidence": "low",
+      "status": "invalidated"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "claim": "April teardown: leading cell at 142 USD per kWh",
+      "source": "Supplier data room, April teardown dataset",
+      "stance": "supports"
+    },
+    {
+      "id": "E3",
+      "claim": "February audit: the April yield adjustment error was understated by 18 percent",
+      "source": "Supplier data room, February audit memo",
+      "stance": "contradicts"
+    },
+    {
+      "id": "E2",
+      "claim": "February refresh: leading cell at 127 USD per kWh, yield adjustment error corrected",
+      "source": "Supplier data room, February teardown refresh",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "text": "April teardown: leading cell at 142 USD per kWh",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Draft the cost-curve section",
+      "status": "in_progress"
+    },
+    {
+      "id": "t-next",
+      "title": "Interview two small modular reactor makers",
+      "status": "blocked"
+    }
+  ],
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Collect the teardown datasets"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "title": "Scope the memo to cell makers, not system installers"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "title": "Use the February teardown refresh as the primary cost source"
+    }
+  ],
+  "next_action": "Draft the cost-curve section on the refreshed numbers",
+  "state_version": 5,
+  "open_questions": [
+    "Spend cap is 12000 USD: is the remaining budget enough for the interviews?"
+  ],
+  "transaction": {
+    "tx_id": "tx-research-12",
+    "kind": "book_data_room",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-research-12"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": "t-main"
+}

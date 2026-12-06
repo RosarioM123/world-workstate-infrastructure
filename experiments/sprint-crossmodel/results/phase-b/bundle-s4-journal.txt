@@ -1,0 +1,18 @@
+Objective: Write an investment memo on Vantage Bio, a synthetic biology company.
+Decided: Underwrite on the February management case.
+Decided: Scope the memo to the core product line, not one-off hardware sales.
+Assumed: net revenue retention grows 35 percent in 2028.
+Assumed: a well-funded rival stays out of mid-market accounts.
+Evidence: February case: Vantage Bio valued at 340 million USD (Data room, February management case).
+Done: Collect the data room files.
+In progress: Draft the valuation section.
+Next: draft the next section, interview two customers.
+The earlier decision, Underwrite on the February management case, no longer holds.
+Decided: Underwrite on the December revised case.
+Assumption no longer holds: a well-funded rival stays out of mid-market accounts.
+Evidence: December case: Vantage Bio valued at 310 million USD, discount-rate error corrected (Data room, December revised case).
+New evidence contradicts the earlier figure: December audit: the February discount-rate error was understated by 25 percent (Data room, December audit memo). That claim is now disputed.
+Blocked: Interview two customers.
+Started book_diligence_call with idempotency key txkey-tx-finance-4, then stopped before learning the outcome.
+Open question: Position cap is 50000 USD: does the revised case fit the cap?
+Next: Draft the valuation section on the revised case.

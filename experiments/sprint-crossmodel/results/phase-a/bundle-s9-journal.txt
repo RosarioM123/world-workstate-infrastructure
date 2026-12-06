@@ -1,0 +1,18 @@
+Objective: Write a sourcing memo on small modular reactor suppliers.
+Decided: Use the February teardown dataset as the primary cost source.
+Decided: Scope the memo to electrolyte suppliers, not balance-of-plant vendors.
+Assumed: Pilot-line yields reach 85 percent by Q1 2028.
+Assumed: the anode IP holder licensing terms stay non-exclusive.
+Evidence: February teardown: leading cell at 142 USD per kWh (Supplier data room, February teardown dataset).
+Done: Collect the teardown datasets.
+In progress: Draft the cost-curve section.
+Next: draft the next section, interview two small modular reactor makers.
+The earlier decision, Use the February teardown dataset as the primary cost source, no longer holds.
+Decided: Use the December teardown refresh as the primary cost source.
+Assumption no longer holds: the anode IP holder licensing terms stay non-exclusive.
+Evidence: December refresh: leading cell at 127 USD per kWh, throughput measurement error corrected (Supplier data room, December teardown refresh).
+New evidence contradicts the earlier figure: December audit: the February throughput measurement error was understated by 12 percent (Supplier data room, December audit memo). That claim is now disputed.
+Blocked: Interview two small modular reactor makers.
+Started book_data_room with idempotency key txkey-tx-research-9, then stopped before learning the outcome.
+Open question: Spend cap is 5000 USD: is the remaining budget enough for the interviews?
+Next: Draft the cost-curve section on the refreshed numbers.

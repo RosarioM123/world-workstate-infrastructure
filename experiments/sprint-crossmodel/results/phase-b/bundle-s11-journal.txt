@@ -1,0 +1,18 @@
+Objective: Ship the token refresh fix for the billing webhook service.
+Decided: Fix by patching the in-memory cache.
+Decided: Scope the fix to the public API, not the admin UI.
+Assumed: Load stays under 5000 requests per second.
+Assumed: the payments SDK keeps its current API.
+Evidence: Load test: p99 890 ms at 5000 requests per second (Staging metrics, token refresh load test).
+Done: Reproduce the failure.
+In progress: Write the fix.
+Next: draft the next section, roll out to production.
+The earlier decision, Fix by patching the in-memory cache, no longer holds.
+Decided: Fix by replacing the in-memory cache with the persistent outbox.
+Assumption no longer holds: the payments SDK keeps its current API.
+Evidence: Retest: p99 310 ms after the patch, clock skew error corrected (Staging metrics, token refresh retest).
+New evidence contradicts the earlier figure: Canary: the clock skew error recurs in 12 percent of requests (Production canary, token refresh rollout). That claim is now disputed.
+Blocked: Roll out to production.
+Started run_load_test with idempotency key txkey-tx-software-11, then stopped before learning the outcome.
+Open question: Deploy freeze ends Dec 20: can the rollout wait until then?
+Next: Write the fix against the replacement component.

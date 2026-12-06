@@ -1,0 +1,235 @@
+{
+  "format": "world-continuation/1",
+  "world": "sprint-xmodel-11",
+  "state_version": 5,
+  "objective": "Ship the token refresh fix for the billing webhook service",
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Reproduce the failure",
+      "owner": "agent-a"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "text": "Scope the fix to the public API, not the admin UI",
+      "rationale": "Scope follows the evidence available"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "text": "Fix by replacing the in-memory cache with the persistent outbox",
+      "rationale": "The refresh corrects the earlier error"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Write the fix",
+      "status": "in_progress",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-collect"
+      ]
+    },
+    {
+      "id": "t-next",
+      "title": "Roll out to production",
+      "status": "blocked",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-main"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Fix by patching the in-memory cache",
+      "rationale": "The only source available at the time",
+      "id": "D1",
+      "status": "superseded",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Scope the fix to the public API, not the admin UI",
+      "rationale": "Scope follows the evidence available",
+      "id": "D2",
+      "status": "accepted",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Fix by replacing the in-memory cache with the persistent outbox",
+      "rationale": "The refresh corrects the earlier error",
+      "id": "D3",
+      "status": "accepted",
+      "supersedes": "D1",
+      "evidence_ids": [
+        "E2"
+      ],
+      "claim_ids": []
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "Load stays under 5000 requests per second",
+      "id": "A1",
+      "confidence": "medium",
+      "status": "active",
+      "validated_by": null
+    },
+    {
+      "text": "the payments SDK keeps its current API",
+      "id": "A2",
+      "confidence": "low",
+      "status": "invalidated",
+      "validated_by": "E2"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "Load test: p99 890 ms at 5000 requests per second",
+      "source": "Staging metrics, token refresh load test",
+      "id": "E1",
+      "kind": "measurement",
+      "source_id": "S1",
+      "stance": "supports"
+    },
+    {
+      "claim": "Canary: the clock skew error recurs in 12 percent of requests",
+      "source": "Production canary, token refresh rollout",
+      "id": "E3",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "contradicts"
+    },
+    {
+      "claim": "Retest: p99 310 ms after the patch, clock skew error corrected",
+      "source": "Staging metrics, token refresh retest",
+      "id": "E2",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "text": "Load test: p99 890 ms at 5000 requests per second",
+      "id": "C1",
+      "status": "contested",
+      "confidence": "high",
+      "verification": "disputed",
+      "evidence_ids": [
+        "E1",
+        "E3"
+      ],
+      "supersedes": null,
+      "asserted_by": "agent-a",
+      "asserted_at": ""
+    }
+  ],
+  "sources": [
+    {
+      "reference": "Staging metrics, token refresh load test",
+      "id": "S1",
+      "title": "Primary source",
+      "kind": "dataset",
+      "content_hash": "1940f82275431870d8b9f94896d5062ca82301ecc1c114efb95638a7085e5eb6",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    },
+    {
+      "reference": "Staging metrics, token refresh retest",
+      "id": "S2",
+      "title": "Refresh source",
+      "kind": "dataset",
+      "content_hash": "617e18f45c7542c1b7bfcc8185793123ebe86c89f231fd3d916b8d0c8e663c1b",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    }
+  ],
+  "unresolved_questions": [
+    "Deploy freeze ends Dec 20: can the rollout wait until then?"
+  ],
+  "artifacts": [
+    {
+      "reference": "Staging metrics, token refresh load test",
+      "evidence_ids": [
+        "E1"
+      ]
+    },
+    {
+      "reference": "Production canary, token refresh rollout",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "reference": "Staging metrics, token refresh retest",
+      "evidence_ids": [
+        "E2"
+      ]
+    }
+  ],
+  "dependencies": {
+    "tasks": {
+      "t-main": {
+        "parent_id": null,
+        "depends_on": [
+          "t-collect"
+        ]
+      },
+      "t-next": {
+        "parent_id": null,
+        "depends_on": [
+          "t-main"
+        ]
+      }
+    },
+    "decisions": {
+      "D3": {
+        "supersedes": "D1"
+      }
+    }
+  },
+  "known_errors": [
+    {
+      "kind": "blocked_task",
+      "id": "t-next",
+      "title": "Roll out to production"
+    },
+    {
+      "kind": "invalidated_assumption",
+      "id": "A2",
+      "text": "the payments SDK keeps its current API"
+    }
+  ],
+  "next_action": "Write the fix against the replacement component",
+  "transactions": [
+    {
+      "actor": "agent-a",
+      "attempts": 1,
+      "idempotency_key": "txkey-tx-software-11",
+      "kind": "run_load_test",
+      "payload": {
+        "amount_usd": 700,
+        "purpose": "Write the fix"
+      },
+      "receipt": null,
+      "reconciliations": 0,
+      "status": "executing",
+      "transitions": 2,
+      "tx_id": "tx-software-11"
+    }
+  ]
+}

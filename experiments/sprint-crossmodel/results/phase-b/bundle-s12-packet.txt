@@ -1,0 +1,235 @@
+{
+  "format": "world-continuation/1",
+  "world": "sprint-xmodel-12",
+  "state_version": 5,
+  "objective": "Write a sourcing memo on small modular reactor suppliers",
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Collect the teardown datasets",
+      "owner": "agent-a"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "text": "Scope the memo to cell makers, not system installers",
+      "rationale": "Scope follows the evidence available"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "text": "Use the February teardown refresh as the primary cost source",
+      "rationale": "The refresh corrects the earlier error"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Draft the cost-curve section",
+      "status": "in_progress",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-collect"
+      ]
+    },
+    {
+      "id": "t-next",
+      "title": "Interview two small modular reactor makers",
+      "status": "blocked",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-main"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Use the April teardown dataset as the primary cost source",
+      "rationale": "The only source available at the time",
+      "id": "D1",
+      "status": "superseded",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Scope the memo to cell makers, not system installers",
+      "rationale": "Scope follows the evidence available",
+      "id": "D2",
+      "status": "accepted",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Use the February teardown refresh as the primary cost source",
+      "rationale": "The refresh corrects the earlier error",
+      "id": "D3",
+      "status": "accepted",
+      "supersedes": "D1",
+      "evidence_ids": [
+        "E2"
+      ],
+      "claim_ids": []
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "Pilot-line yields reach 85 percent by Q3 2027",
+      "id": "A1",
+      "confidence": "medium",
+      "status": "active",
+      "validated_by": null
+    },
+    {
+      "text": "the anode IP holder licensing terms stay non-exclusive",
+      "id": "A2",
+      "confidence": "low",
+      "status": "invalidated",
+      "validated_by": "E2"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "April teardown: leading cell at 142 USD per kWh",
+      "source": "Supplier data room, April teardown dataset",
+      "id": "E1",
+      "kind": "measurement",
+      "source_id": "S1",
+      "stance": "supports"
+    },
+    {
+      "claim": "February audit: the April yield adjustment error was understated by 18 percent",
+      "source": "Supplier data room, February audit memo",
+      "id": "E3",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "contradicts"
+    },
+    {
+      "claim": "February refresh: leading cell at 127 USD per kWh, yield adjustment error corrected",
+      "source": "Supplier data room, February teardown refresh",
+      "id": "E2",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "text": "April teardown: leading cell at 142 USD per kWh",
+      "id": "C1",
+      "status": "contested",
+      "confidence": "high",
+      "verification": "disputed",
+      "evidence_ids": [
+        "E1",
+        "E3"
+      ],
+      "supersedes": null,
+      "asserted_by": "agent-a",
+      "asserted_at": ""
+    }
+  ],
+  "sources": [
+    {
+      "reference": "Supplier data room, April teardown dataset",
+      "id": "S1",
+      "title": "Primary source",
+      "kind": "dataset",
+      "content_hash": "b30e4ed9e6e7d30a1a8c1317675deee25904e3532c20f74c29da7a848c5cc587",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    },
+    {
+      "reference": "Supplier data room, February teardown refresh",
+      "id": "S2",
+      "title": "Refresh source",
+      "kind": "dataset",
+      "content_hash": "23543f2fb8284b61b485d5c649943500340b0c54aba47165c9518f8e87ca8218",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    }
+  ],
+  "unresolved_questions": [
+    "Spend cap is 12000 USD: is the remaining budget enough for the interviews?"
+  ],
+  "artifacts": [
+    {
+      "reference": "Supplier data room, April teardown dataset",
+      "evidence_ids": [
+        "E1"
+      ]
+    },
+    {
+      "reference": "Supplier data room, February audit memo",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "reference": "Supplier data room, February teardown refresh",
+      "evidence_ids": [
+        "E2"
+      ]
+    }
+  ],
+  "dependencies": {
+    "tasks": {
+      "t-main": {
+        "parent_id": null,
+        "depends_on": [
+          "t-collect"
+        ]
+      },
+      "t-next": {
+        "parent_id": null,
+        "depends_on": [
+          "t-main"
+        ]
+      }
+    },
+    "decisions": {
+      "D3": {
+        "supersedes": "D1"
+      }
+    }
+  },
+  "known_errors": [
+    {
+      "kind": "blocked_task",
+      "id": "t-next",
+      "title": "Interview two small modular reactor makers"
+    },
+    {
+      "kind": "invalidated_assumption",
+      "id": "A2",
+      "text": "the anode IP holder licensing terms stay non-exclusive"
+    }
+  ],
+  "next_action": "Draft the cost-curve section on the refreshed numbers",
+  "transactions": [
+    {
+      "actor": "agent-a",
+      "attempts": 1,
+      "idempotency_key": "txkey-tx-research-12",
+      "kind": "book_data_room",
+      "payload": {
+        "amount_usd": 1200,
+        "purpose": "Draft the cost-curve section"
+      },
+      "receipt": null,
+      "reconciliations": 0,
+      "status": "executing",
+      "transitions": 2,
+      "tx_id": "tx-research-12"
+    }
+  ]
+}

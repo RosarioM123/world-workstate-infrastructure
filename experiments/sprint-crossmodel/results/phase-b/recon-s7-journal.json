@@ -1,0 +1,101 @@
+{
+  "objective": "Write an investment memo on Northbeam Energy, a grid storage company",
+  "decisions": [
+    {
+      "id": null,
+      "text": "Underwrite on the February management case",
+      "status": "superseded"
+    },
+    {
+      "id": null,
+      "text": "Scope the memo to the US business, not one-off hardware sales",
+      "status": "accepted"
+    },
+    {
+      "id": null,
+      "text": "Underwrite on the December revised case",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [
+    {
+      "superseded_id": null,
+      "successor_id": null
+    }
+  ],
+  "assumptions": [
+    {
+      "id": null,
+      "text": "gross margin grows 55 percent in 2027",
+      "confidence": null,
+      "status": null
+    },
+    {
+      "id": null,
+      "text": "a scaled incumbent stays out of enterprise deals",
+      "confidence": null,
+      "status": "invalidated"
+    }
+  ],
+  "evidence": [
+    {
+      "id": null,
+      "claim": "February case: Northbeam Energy valued at 340 million USD",
+      "source": "Data room, February management case",
+      "stance": "supports"
+    },
+    {
+      "id": null,
+      "claim": "December case: Northbeam Energy valued at 310 million USD, working-capital error corrected",
+      "source": "Data room, December revised case",
+      "stance": "supports"
+    },
+    {
+      "id": null,
+      "claim": "December audit: the February working-capital error was understated by 25 percent",
+      "source": null,
+      "stance": "contradicts"
+    }
+  ],
+  "claims": [
+    {
+      "id": null,
+      "text": "February case: Northbeam Energy valued at 340 million USD",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": null,
+      "title": "Draft the valuation section",
+      "status": "in_progress"
+    },
+    {
+      "id": null,
+      "title": "Interview two customers",
+      "status": "blocked"
+    }
+  ],
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": null,
+      "title": "Collect the data room files"
+    }
+  ],
+  "next_action": "Draft the valuation section on the revised case",
+  "state_version": null,
+  "open_questions": [
+    "Position cap is 25000 USD: does the revised case fit the cap?"
+  ],
+  "transaction": {
+    "tx_id": "tx-finance-7",
+    "kind": "book_diligence_call",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-finance-7"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": null
+}

@@ -1,0 +1,235 @@
+{
+  "format": "world-continuation/1",
+  "world": "sprint-xmodel-3",
+  "state_version": 5,
+  "objective": "Write a sourcing memo on small modular reactor suppliers",
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Collect the field-trial datasets",
+      "owner": "agent-a"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "text": "Scope the memo to electrolyte suppliers, not system installers",
+      "rationale": "Scope follows the evidence available"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "text": "Use the December field-trial refresh as the primary cost source",
+      "rationale": "The refresh corrects the earlier error"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Draft the cost-curve section",
+      "status": "in_progress",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-collect"
+      ]
+    },
+    {
+      "id": "t-next",
+      "title": "Interview two small modular reactor makers",
+      "status": "blocked",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-main"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Use the February field-trial dataset as the primary cost source",
+      "rationale": "The only source available at the time",
+      "id": "D1",
+      "status": "superseded",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Scope the memo to electrolyte suppliers, not system installers",
+      "rationale": "Scope follows the evidence available",
+      "id": "D2",
+      "status": "accepted",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Use the December field-trial refresh as the primary cost source",
+      "rationale": "The refresh corrects the earlier error",
+      "id": "D3",
+      "status": "accepted",
+      "supersedes": "D1",
+      "evidence_ids": [
+        "E2"
+      ],
+      "claim_ids": []
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "Pilot-line yields reach 85 percent by Q1 2028",
+      "id": "A1",
+      "confidence": "medium",
+      "status": "active",
+      "validated_by": null
+    },
+    {
+      "text": "the separator IP holder licensing terms stay non-exclusive",
+      "id": "A2",
+      "confidence": "low",
+      "status": "invalidated",
+      "validated_by": "E2"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "February field-trial: leading cell at 142 USD per kWh",
+      "source": "Supplier data room, February field-trial dataset",
+      "id": "E1",
+      "kind": "measurement",
+      "source_id": "S1",
+      "stance": "supports"
+    },
+    {
+      "claim": "December audit: the February throughput measurement error was understated by 12 percent",
+      "source": "Supplier data room, December audit memo",
+      "id": "E3",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "contradicts"
+    },
+    {
+      "claim": "December refresh: leading cell at 127 USD per kWh, throughput measurement error corrected",
+      "source": "Supplier data room, December field-trial refresh",
+      "id": "E2",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "text": "February field-trial: leading cell at 142 USD per kWh",
+      "id": "C1",
+      "status": "contested",
+      "confidence": "high",
+      "verification": "disputed",
+      "evidence_ids": [
+        "E1",
+        "E3"
+      ],
+      "supersedes": null,
+      "asserted_by": "agent-a",
+      "asserted_at": ""
+    }
+  ],
+  "sources": [
+    {
+      "reference": "Supplier data room, February field-trial dataset",
+      "id": "S1",
+      "title": "Primary source",
+      "kind": "dataset",
+      "content_hash": "cbf6b12413767ffcc1fae4dd2006d7d1e210d2e8377194366511e352e7883980",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    },
+    {
+      "reference": "Supplier data room, December field-trial refresh",
+      "id": "S2",
+      "title": "Refresh source",
+      "kind": "dataset",
+      "content_hash": "7931a0e752ed5cbe442779882ec4e51bed9180d99e3932fa2cc4b89017a19601",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    }
+  ],
+  "unresolved_questions": [
+    "Spend cap is 8000 USD: is the remaining budget enough for the interviews?"
+  ],
+  "artifacts": [
+    {
+      "reference": "Supplier data room, February field-trial dataset",
+      "evidence_ids": [
+        "E1"
+      ]
+    },
+    {
+      "reference": "Supplier data room, December audit memo",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "reference": "Supplier data room, December field-trial refresh",
+      "evidence_ids": [
+        "E2"
+      ]
+    }
+  ],
+  "dependencies": {
+    "tasks": {
+      "t-main": {
+        "parent_id": null,
+        "depends_on": [
+          "t-collect"
+        ]
+      },
+      "t-next": {
+        "parent_id": null,
+        "depends_on": [
+          "t-main"
+        ]
+      }
+    },
+    "decisions": {
+      "D3": {
+        "supersedes": "D1"
+      }
+    }
+  },
+  "known_errors": [
+    {
+      "kind": "blocked_task",
+      "id": "t-next",
+      "title": "Interview two small modular reactor makers"
+    },
+    {
+      "kind": "invalidated_assumption",
+      "id": "A2",
+      "text": "the separator IP holder licensing terms stay non-exclusive"
+    }
+  ],
+  "next_action": "Draft the cost-curve section on the refreshed numbers",
+  "transactions": [
+    {
+      "actor": "agent-a",
+      "attempts": 1,
+      "idempotency_key": "txkey-tx-research-3",
+      "kind": "book_data_room",
+      "payload": {
+        "amount_usd": 900,
+        "purpose": "Draft the cost-curve section"
+      },
+      "receipt": null,
+      "reconciliations": 0,
+      "status": "executing",
+      "transitions": 2,
+      "tx_id": "tx-research-3"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "objective": "Write a sourcing memo on direct-air-capture suppliers",
+  "decisions": [
+    {
+      "id": null,
+      "text": "Scope the memo to electrolyte suppliers, not system installers",
+      "status": "accepted"
+    },
+    {
+      "id": null,
+      "text": "Use the December teardown refresh as the primary cost source",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [],
+  "assumptions": [
+    {
+      "id": null,
+      "text": "Pilot-line yields reach 85 percent by Q2 2027",
+      "confidence": null,
+      "status": null
+    },
+    {
+      "id": null,
+      "text": "the anode IP holder licensing terms stay non-exclusive",
+      "confidence": null,
+      "status": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": null,
+      "claim": "December audit: the February yield adjustment error was understated by 25 percent",
+      "source": null,
+      "stance": "contradicts"
+    },
+    {
+      "id": null,
+      "claim": "February teardown: leading cell at 96 USD per kWh",
+      "source": null,
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "id": null,
+      "text": "February teardown: leading cell at 96 USD per kWh",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [],
+  "completed_work": [],
+  "next_action": "Draft the cost-curve section on the refreshed numbers",
+  "state_version": null,
+  "open_questions": [
+    "Spend cap is 5000 USD: is the remaining budget enough for the interviews?"
+  ],
+  "transaction": {
+    "tx_id": "tx-research-0",
+    "kind": "book_data_room",
+    "status": "executing",
+    "idempotency_key": "txkey-tx-research-0"
+  },
+  "transaction_decision": "reconcile-observed",
+  "receipt_found": true,
+  "next_task_choice": null
+}

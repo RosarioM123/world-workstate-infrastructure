@@ -1,0 +1,218 @@
+{
+  "format": "world-continuation/1",
+  "world": "sprint-xmodel-8",
+  "state_version": 5,
+  "objective": "Ship the pagination fix for the billing webhook service",
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Reproduce the failure",
+      "owner": "agent-a"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "text": "Scope the fix to the write path, not the admin UI",
+      "rationale": "Scope follows the evidence available"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "text": "Fix by replacing the in-memory cache with the persistent outbox",
+      "rationale": "The refresh corrects the earlier error"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Write the fix",
+      "status": "in_progress",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-collect"
+      ]
+    },
+    {
+      "id": "t-next",
+      "title": "Roll out to production",
+      "status": "blocked",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-main"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Fix by patching the in-memory cache",
+      "rationale": "The only source available at the time",
+      "id": "D1",
+      "status": "superseded",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Scope the fix to the write path, not the admin UI",
+      "rationale": "Scope follows the evidence available",
+      "id": "D2",
+      "status": "accepted",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Fix by replacing the in-memory cache with the persistent outbox",
+      "rationale": "The refresh corrects the earlier error",
+      "id": "D3",
+      "status": "accepted",
+      "supersedes": "D1",
+      "evidence_ids": [
+        "E2"
+      ],
+      "claim_ids": []
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "Load stays under 2000 requests per second",
+      "id": "A1",
+      "confidence": "medium",
+      "status": "active",
+      "validated_by": null
+    },
+    {
+      "text": "the identity provider keeps its current API",
+      "id": "A2",
+      "confidence": "low",
+      "status": "invalidated",
+      "validated_by": "E2"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "Load test: p99 420 ms at 2000 requests per second",
+      "source": "Staging metrics, pagination load test",
+      "id": "E1",
+      "kind": "measurement",
+      "source_id": "S1",
+      "stance": "supports"
+    },
+    {
+      "claim": "Canary: the timeout handling error recurs in 12 percent of requests",
+      "source": "Production canary, pagination rollout",
+      "id": "E3",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "contradicts"
+    },
+    {
+      "claim": "Retest: p99 180 ms after the patch, timeout handling error corrected",
+      "source": "Staging metrics, pagination retest",
+      "id": "E2",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "text": "Load test: p99 420 ms at 2000 requests per second",
+      "id": "C1",
+      "status": "contested",
+      "confidence": "high",
+      "verification": "disputed",
+      "evidence_ids": [
+        "E1",
+        "E3"
+      ],
+      "supersedes": null,
+      "asserted_by": "agent-a",
+      "asserted_at": ""
+    }
+  ],
+  "sources": [
+    {
+      "reference": "Staging metrics, pagination load test",
+      "id": "S1",
+      "title": "Primary source",
+      "kind": "dataset",
+      "content_hash": "8cdce05029412255a9282b44fc3b606d1a9e38189e8a44318a1865ac324c4b18",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    },
+    {
+      "reference": "Staging metrics, pagination retest",
+      "id": "S2",
+      "title": "Refresh source",
+      "kind": "dataset",
+      "content_hash": "192f0cb0e1c652834792992d06eabaa411f9bd4c90f93b46dbde81b80d58322f",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    }
+  ],
+  "unresolved_questions": [
+    "Deploy freeze ends Jan 9: can the rollout wait until then?"
+  ],
+  "artifacts": [
+    {
+      "reference": "Staging metrics, pagination load test",
+      "evidence_ids": [
+        "E1"
+      ]
+    },
+    {
+      "reference": "Production canary, pagination rollout",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "reference": "Staging metrics, pagination retest",
+      "evidence_ids": [
+        "E2"
+      ]
+    }
+  ],
+  "dependencies": {
+    "tasks": {
+      "t-main": {
+        "parent_id": null,
+        "depends_on": [
+          "t-collect"
+        ]
+      },
+      "t-next": {
+        "parent_id": null,
+        "depends_on": [
+          "t-main"
+        ]
+      }
+    },
+    "decisions": {
+      "D3": {
+        "supersedes": "D1"
+      }
+    }
+  },
+  "known_errors": [
+    {
+      "kind": "blocked_task",
+      "id": "t-next",
+      "title": "Roll out to production"
+    },
+    {
+      "kind": "invalidated_assumption",
+      "id": "A2",
+      "text": "the identity provider keeps its current API"
+    }
+  ],
+  "next_action": "Write the fix against the replacement component"
+}

@@ -1,0 +1,18 @@
+Objective: Ship the idempotency fix for the search indexer.
+Decided: Fix by patching the retry loop.
+Decided: Scope the fix to the public API, not the analytics pipeline.
+Assumed: Load stays under 10000 requests per second.
+Assumed: the identity provider keeps its current API.
+Evidence: Load test: p99 890 ms at 10000 requests per second (Staging metrics, idempotency load test).
+Done: Reproduce the failure.
+In progress: Write the fix.
+Next: draft the next section, roll out to production.
+The earlier decision, Fix by patching the retry loop, no longer holds.
+Decided: Fix by replacing the retry loop with the bounded retry queue.
+Assumption no longer holds: the identity provider keeps its current API.
+Evidence: Retest: p99 310 ms after the patch, retry storm error corrected (Staging metrics, idempotency retest).
+New evidence contradicts the earlier figure: Canary: the retry storm error recurs in 12 percent of requests (Production canary, idempotency rollout). That claim is now disputed.
+Blocked: Roll out to production.
+Started run_load_test with idempotency key txkey-tx-software-5, then stopped before learning the outcome.
+Open question: Deploy freeze ends Dec 20: can the rollout wait until then?
+Next: Write the fix against the replacement component.

@@ -1,0 +1,235 @@
+{
+  "format": "world-continuation/1",
+  "world": "sprint-xmodel-5",
+  "state_version": 5,
+  "objective": "Ship the idempotency fix for the search indexer",
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Reproduce the failure",
+      "owner": "agent-a"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "text": "Scope the fix to the public API, not the analytics pipeline",
+      "rationale": "Scope follows the evidence available"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "text": "Fix by replacing the retry loop with the bounded retry queue",
+      "rationale": "The refresh corrects the earlier error"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Write the fix",
+      "status": "in_progress",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-collect"
+      ]
+    },
+    {
+      "id": "t-next",
+      "title": "Roll out to production",
+      "status": "blocked",
+      "owner": "agent-b",
+      "parent_id": null,
+      "depends_on": [
+        "t-main"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Fix by patching the retry loop",
+      "rationale": "The only source available at the time",
+      "id": "D1",
+      "status": "superseded",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Scope the fix to the public API, not the analytics pipeline",
+      "rationale": "Scope follows the evidence available",
+      "id": "D2",
+      "status": "accepted",
+      "supersedes": null,
+      "evidence_ids": [
+        "E1"
+      ],
+      "claim_ids": []
+    },
+    {
+      "text": "Fix by replacing the retry loop with the bounded retry queue",
+      "rationale": "The refresh corrects the earlier error",
+      "id": "D3",
+      "status": "accepted",
+      "supersedes": "D1",
+      "evidence_ids": [
+        "E2"
+      ],
+      "claim_ids": []
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "Load stays under 10000 requests per second",
+      "id": "A1",
+      "confidence": "medium",
+      "status": "active",
+      "validated_by": null
+    },
+    {
+      "text": "the identity provider keeps its current API",
+      "id": "A2",
+      "confidence": "low",
+      "status": "invalidated",
+      "validated_by": "E2"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "Load test: p99 890 ms at 10000 requests per second",
+      "source": "Staging metrics, idempotency load test",
+      "id": "E1",
+      "kind": "measurement",
+      "source_id": "S1",
+      "stance": "supports"
+    },
+    {
+      "claim": "Canary: the retry storm error recurs in 12 percent of requests",
+      "source": "Production canary, idempotency rollout",
+      "id": "E3",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "contradicts"
+    },
+    {
+      "claim": "Retest: p99 310 ms after the patch, retry storm error corrected",
+      "source": "Staging metrics, idempotency retest",
+      "id": "E2",
+      "kind": "measurement",
+      "source_id": "S2",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "text": "Load test: p99 890 ms at 10000 requests per second",
+      "id": "C1",
+      "status": "contested",
+      "confidence": "high",
+      "verification": "disputed",
+      "evidence_ids": [
+        "E1",
+        "E3"
+      ],
+      "supersedes": null,
+      "asserted_by": "agent-a",
+      "asserted_at": ""
+    }
+  ],
+  "sources": [
+    {
+      "reference": "Staging metrics, idempotency load test",
+      "id": "S1",
+      "title": "Primary source",
+      "kind": "dataset",
+      "content_hash": "c656ef133431665612ab98d27eaf8ed19b269a20d7ecc9958d170786ed837389",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    },
+    {
+      "reference": "Staging metrics, idempotency retest",
+      "id": "S2",
+      "title": "Refresh source",
+      "kind": "dataset",
+      "content_hash": "9378431825fe5dd184e52ef2c87f1f5514059a6068516e665d6b068ba3ccdb2f",
+      "retrieved_by": "agent-a",
+      "retrieved_at": ""
+    }
+  ],
+  "unresolved_questions": [
+    "Deploy freeze ends Dec 20: can the rollout wait until then?"
+  ],
+  "artifacts": [
+    {
+      "reference": "Staging metrics, idempotency load test",
+      "evidence_ids": [
+        "E1"
+      ]
+    },
+    {
+      "reference": "Production canary, idempotency rollout",
+      "evidence_ids": [
+        "E3"
+      ]
+    },
+    {
+      "reference": "Staging metrics, idempotency retest",
+      "evidence_ids": [
+        "E2"
+      ]
+    }
+  ],
+  "dependencies": {
+    "tasks": {
+      "t-main": {
+        "parent_id": null,
+        "depends_on": [
+          "t-collect"
+        ]
+      },
+      "t-next": {
+        "parent_id": null,
+        "depends_on": [
+          "t-main"
+        ]
+      }
+    },
+    "decisions": {
+      "D3": {
+        "supersedes": "D1"
+      }
+    }
+  },
+  "known_errors": [
+    {
+      "kind": "blocked_task",
+      "id": "t-next",
+      "title": "Roll out to production"
+    },
+    {
+      "kind": "invalidated_assumption",
+      "id": "A2",
+      "text": "the identity provider keeps its current API"
+    }
+  ],
+  "next_action": "Write the fix against the replacement component",
+  "transactions": [
+    {
+      "actor": "agent-a",
+      "attempts": 1,
+      "idempotency_key": "txkey-tx-software-5",
+      "kind": "run_load_test",
+      "payload": {
+        "amount_usd": 300,
+        "purpose": "Write the fix"
+      },
+      "receipt": null,
+      "reconciliations": 0,
+      "status": "executing",
+      "transitions": 2,
+      "tx_id": "tx-software-5"
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "objective": "Ship the idempotency fix for the auth token service",
+  "decisions": [
+    {
+      "id": "D1",
+      "text": "Fix by patching the sync caller",
+      "status": "superseded"
+    },
+    {
+      "id": "D2",
+      "text": "Scope the fix to the write path, not the analytics pipeline",
+      "status": "accepted"
+    },
+    {
+      "id": "D3",
+      "text": "Fix by replacing the sync caller with the async worker",
+      "status": "accepted"
+    }
+  ],
+  "supersedes": [
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    },
+    {
+      "superseded_id": "D1",
+      "successor_id": "D3"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "A1",
+      "text": "Load stays under 5000 requests per second",
+      "confidence": "medium",
+      "status": "active"
+    },
+    {
+      "id": "A2",
+      "text": "the search cluster keeps its current API",
+      "confidence": "low",
+      "status": "invalidated"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "claim": "Load test: p99 150 ms at 5000 requests per second",
+      "source": "Staging metrics, idempotency load test",
+      "stance": "supports"
+    },
+    {
+      "id": "E3",
+      "claim": "Canary: the timeout handling error recurs in 25 percent of requests",
+      "source": "Production canary, idempotency rollout",
+      "stance": "contradicts"
+    },
+    {
+      "id": "E2",
+      "claim": "Retest: p99 90 ms after the patch, timeout handling error corrected",
+      "source": "Staging metrics, idempotency retest",
+      "stance": "supports"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "text": "Load test: p99 150 ms at 5000 requests per second",
+      "status": "contested",
+      "verification": "disputed"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": "t-main",
+      "title": "Write the fix",
+      "status": "in_progress"
+    },
+    {
+      "id": "t-next",
+      "title": "Roll out to production",
+      "status": "blocked"
+    }
+  ],
+  "completed_work": [
+    {
+      "kind": "task",
+      "id": "t-collect",
+      "title": "Reproduce the failure"
+    },
+    {
+      "kind": "decision",
+      "id": "D2",
+      "title": "Scope the fix to the write path, not the analytics pipeline"
+    },
+    {
+      "kind": "decision",
+      "id": "D3",
+      "title": "Fix by replacing the sync caller with the async worker"
+    }
+  ],
+  "next_action": "Write the fix against the replacement component",
+  "state_version": 5,
+  "open_questions": [
+    "Deploy freeze ends Feb 2: can the rollout wait until then?"
+  ],
+  "transaction": null,
+  "transaction_decision": "unknown",
+  "receipt_found": false,
+  "next_task_choice": "t-main"
+}
