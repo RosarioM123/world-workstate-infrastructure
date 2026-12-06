@@ -1,0 +1,458 @@
+"""Transactional execution records for external agent actions.
+
+WORLD's ledger records state writes. It did not, until this module,
+record what an agent did in the outside world: an action that was
+proposed, authorized, executed against an external system, and whose
+outcome was observed and verified. That gap is where duplicate and
+incorrectly reported actions live. If an external call times out, the
+agent cannot tell from a plain state write whether the action happened,
+and a retry can silently perform it twice.
+
+This module adds a durable transaction lifecycle on top of the existing
+``World`` ledger, stored under the reserved ``"transactions"`` document
+key, in the same style as the ``"handoff"`` key in
+:mod:`world.handoff`. Every transition is a judged, hash-chained
+``World.update`` carrying an idempotency key, so replaying a transition
+write returns the original version instead of appending a duplicate.
+
+Lifecycle::
+
+    proposed -> authorized -> executing -> observed -> verified
+             -> committed
+
+Side exits: ``aborted`` (from proposed or authorized, before any
+execution), and ``needs_review`` (verification failed, reconciliation
+found the outcome ambiguous, or a human must decide). A transaction in
+``executing`` whose executor crashed can be reconciled: the external
+system's durable receipt log is consulted by idempotency key. A found
+receipt moves the transaction to ``observed`` without re-executing. A
+definitive absence moves it back to ``authorized`` so it can be safely
+retried. Nothing here re-executes an external action on its own.
+
+Guarantees and limits, stated plainly:
+
+- The duplicate protection holds because the external system honors
+  the idempotency key and keeps a durable receipt record. This module
+  provides durable intent, deduplication, and reconciliation; it does
+  not and cannot provide universal exactly-once execution across
+  arbitrary external systems that do not cooperate.
+- A receipt is evidence an external system reported an outcome. It is
+  not proof the reported outcome is true in the world; verification
+  here checks the receipt against the intended payload, which is an
+  integrity and consistency check, not a truth oracle.
+- Authorization is a recorded policy check inside this module
+  (approval separation for transactions that declare
+  ``requires_approval``). It is not actor authentication; actor strings
+  are self-asserted, as elsewhere in WORLD today.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+from typing import Any
+
+from .core import ConflictError, World
+
+TX_KEY = "transactions"
+
+PROPOSED = "proposed"
+AUTHORIZED = "authorized"
+EXECUTING = "executing"
+OBSERVED = "observed"
+VERIFIED = "verified"
+COMMITTED = "committed"
+ABORTED = "aborted"
+NEEDS_REVIEW = "needs_review"
+
+_TRANSITIONS: dict[str, frozenset[str]] = {
+    PROPOSED: frozenset({AUTHORIZED, ABORTED}),
+    AUTHORIZED: frozenset({EXECUTING, ABORTED}),
+    EXECUTING: frozenset({OBSERVED, AUTHORIZED, NEEDS_REVIEW}),
+    OBSERVED: frozenset({VERIFIED, NEEDS_REVIEW}),
+    VERIFIED: frozenset({COMMITTED, NEEDS_REVIEW}),
+    COMMITTED: frozenset(),
+    ABORTED: frozenset(),
+    NEEDS_REVIEW: frozenset({AUTHORIZED, ABORTED}),
+}
+
+_MAX_WRITE_ATTEMPTS = 8
+
+
+class TransactionError(Exception):
+    """A transaction transition or record was rejected."""
+
+
+def _require_str(value: Any, label: str) -> str:
+    if not isinstance(value, str) or isinstance(value, bool):
+        raise TypeError(f"{label} must be a string, got {type(value).__name__}")
+    if not value:
+        raise ValueError(f"{label} must not be empty")
+    return value
+
+
+def _require_payload(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError(f"payload must be a dict, got {type(value).__name__}")
+    return value
+
+
+def _coerce_world(world: World | str) -> World:
+    return world if isinstance(world, World) else World(world)
+
+
+def _records(doc: dict[str, Any]) -> dict[str, Any]:
+    raw = doc.get(TX_KEY, {})
+    if not isinstance(raw, dict):
+        raise TransactionError(f"document key {TX_KEY!r} is not a mapping")
+    return raw
+
+
+def get_transaction(world: World | str, tx_id: str) -> dict[str, Any]:
+    """Return a copy of one transaction record. KeyError if unknown."""
+    _require_str(tx_id, "tx_id")
+    w = _coerce_world(world)
+    records = _records(w.state())
+    try:
+        return copy.deepcopy(records[tx_id])
+    except KeyError:
+        raise KeyError(f"unknown transaction {tx_id!r}") from None
+
+
+def list_transactions(world: World | str) -> list[dict[str, Any]]:
+    """Return copies of all transaction records, ordered by tx_id."""
+    w = _coerce_world(world)
+    records = _records(w.state())
+    return [copy.deepcopy(records[k]) for k in sorted(records)]
+
+
+def _mutate(
+    world: World,
+    tx_id: str,
+    actor: str,
+    note: str,
+    change: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Apply ``change`` to one record as a judged, idempotent update.
+
+    Optimistic concurrency: the write carries the version it was based
+    on; a concurrent writer causes a ConflictError and the change is
+    recomputed against the fresh state, so two executors racing the
+    same transition serialize instead of both succeeding.
+    """
+    last_error: ConflictError | None = None
+    for _ in range(_MAX_WRITE_ATTEMPTS):
+        doc, version = world.read()
+        records = _records(doc)
+        try:
+            current = records[tx_id]
+        except KeyError:
+            raise KeyError(f"unknown transaction {tx_id!r}") from None
+        updated = change(copy.deepcopy(current))
+        new_records = dict(records)
+        new_records[tx_id] = updated
+        new_doc = dict(doc)
+        new_doc[TX_KEY] = new_records
+        key = f"tx:{tx_id}:{updated['status']}:{updated['transitions']}"
+        try:
+            world.update(
+                new_doc,
+                actor=actor,
+                note=note,
+                expected_version=version,
+                idempotency_key=key,
+            )
+        except ConflictError as e:
+            last_error = e
+            continue
+        return copy.deepcopy(updated)
+    raise TransactionError(
+        f"transaction {tx_id!r} stayed contended after "
+        f"{_MAX_WRITE_ATTEMPTS} attempts"
+    ) from last_error
+
+
+def _move(record: dict[str, Any], to_status: str) -> dict[str, Any]:
+    allowed = _TRANSITIONS[record["status"]]
+    if to_status not in allowed:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} cannot move from "
+            f"{record['status']} to {to_status}"
+        )
+    record["status"] = to_status
+    record["transitions"] = int(record["transitions"]) + 1
+    return record
+
+
+def propose(
+    world: World | str,
+    tx_id: str,
+    kind: str,
+    payload: dict[str, Any],
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Record an intent to perform an external action.
+
+    The transaction receives a stable idempotency key derived from its
+    id; the same intent proposed again under the same tx_id is rejected
+    rather than silently duplicated.
+    """
+    _require_str(tx_id, "tx_id")
+    _require_str(kind, "kind")
+    _require_str(actor, "actor")
+    _require_payload(payload)
+    w = _coerce_world(world)
+    record: dict[str, Any] = {
+        "tx_id": tx_id,
+        "kind": kind,
+        "payload": copy.deepcopy(payload),
+        "actor": actor,
+        "idempotency_key": f"txkey-{tx_id}",
+        "status": PROPOSED,
+        "attempts": 0,
+        "transitions": 0,
+        "receipt": None,
+        "reconciliations": 0,
+    }
+    last_error: ConflictError | None = None
+    for _ in range(_MAX_WRITE_ATTEMPTS):
+        doc, version = w.read()
+        records = _records(doc)
+        if tx_id in records:
+            raise TransactionError(f"transaction {tx_id!r} already exists")
+        new_records = dict(records)
+        new_records[tx_id] = record
+        new_doc = dict(doc)
+        new_doc[TX_KEY] = new_records
+        try:
+            w.update(
+                new_doc,
+                actor=actor,
+                note=f"propose transaction {tx_id}",
+                expected_version=version,
+                idempotency_key=f"tx:{tx_id}:proposed:0",
+            )
+        except ConflictError as e:
+            last_error = e
+            continue
+        return copy.deepcopy(record)
+    raise TransactionError(
+        f"transaction {tx_id!r} stayed contended after "
+        f"{_MAX_WRITE_ATTEMPTS} attempts"
+    ) from last_error
+
+
+def authorize(
+    world: World | str,
+    tx_id: str,
+    *,
+    actor: str,
+    approver: str | None = None,
+) -> dict[str, Any]:
+    """Move proposed to authorized, enforcing declared approval policy.
+
+    If the payload declares ``requires_approval`` true, an approver
+    distinct from the proposing actor is required. This is a recorded
+    policy check, not authentication.
+    """
+    _require_str(actor, "actor")
+    if approver is not None:
+        _require_str(approver, "approver")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record["payload"].get("requires_approval"):
+            if approver is None:
+                raise TransactionError(
+                    f"transaction {tx_id!r} requires an approver"
+                )
+            if approver == record["actor"]:
+                raise TransactionError(
+                    "approver must differ from the proposing actor"
+                )
+            record["approver"] = approver
+        return _move(record, AUTHORIZED)
+
+    return _mutate(w, tx_id, actor, f"authorize transaction {tx_id}", change)
+
+
+def begin_execution(world: World | str, tx_id: str, *, actor: str) -> str:
+    """Move authorized to executing; return the idempotency key.
+
+    The caller performs the external action itself, presenting this key
+    to the external system. This function never performs the action.
+    """
+    _require_str(actor, "actor")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        record = _move(record, EXECUTING)
+        record["attempts"] = int(record["attempts"]) + 1
+        return record
+
+    updated = _mutate(w, tx_id, actor, f"begin execution {tx_id}", change)
+    return str(updated["idempotency_key"])
+
+
+def record_observation(
+    world: World | str,
+    tx_id: str,
+    receipt: dict[str, Any],
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Move executing to observed, storing the external receipt.
+
+    The receipt must carry the transaction's idempotency key; a receipt
+    naming any other key is rejected, so a stray or forged receipt for
+    a different action cannot complete this transaction.
+    """
+    _require_str(actor, "actor")
+    if not isinstance(receipt, dict):
+        raise TypeError(f"receipt must be a dict, got {type(receipt).__name__}")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        if receipt.get("idempotency_key") != record["idempotency_key"]:
+            raise TransactionError(
+                "receipt idempotency key does not match the transaction"
+            )
+        record = _move(record, OBSERVED)
+        record["receipt"] = copy.deepcopy(receipt)
+        return record
+
+    return _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
+
+
+def verify(
+    world: World | str,
+    tx_id: str,
+    check: Callable[[dict[str, Any], dict[str, Any]], bool],
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Check the stored receipt against the intended payload.
+
+    ``check(receipt, payload)`` returning true moves the transaction to
+    verified; false moves it to needs_review. A failed check is never
+    silently treated as success.
+    """
+    _require_str(actor, "actor")
+    if not callable(check):
+        raise TypeError("check must be callable")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        ok = bool(check(record["receipt"], record["payload"]))
+        return _move(record, VERIFIED if ok else NEEDS_REVIEW)
+
+    return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
+
+
+def commit(world: World | str, tx_id: str, *, actor: str) -> dict[str, Any]:
+    """Move verified to committed: the outcome enters durable history."""
+    _require_str(actor, "actor")
+    w = _coerce_world(world)
+    return _mutate(
+        w, tx_id, actor, f"commit transaction {tx_id}",
+        lambda record: _move(record, COMMITTED),
+    )
+
+
+def abort(
+    world: World | str, tx_id: str, *, actor: str, reason: str = ""
+) -> dict[str, Any]:
+    """Abort a transaction that has not executed (or is in review)."""
+    _require_str(actor, "actor")
+    if not isinstance(reason, str):
+        raise TypeError("reason must be a string")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        record = _move(record, ABORTED)
+        record["abort_reason"] = reason
+        return record
+
+    return _mutate(w, tx_id, actor, f"abort transaction {tx_id}", change)
+
+
+def flag_for_review(
+    world: World | str, tx_id: str, *, actor: str, reason: str = ""
+) -> dict[str, Any]:
+    """Move an in-flight transaction to needs_review."""
+    _require_str(actor, "actor")
+    if not isinstance(reason, str):
+        raise TypeError("reason must be a string")
+    w = _coerce_world(world)
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        record = _move(record, NEEDS_REVIEW)
+        record["review_reason"] = reason
+        return record
+
+    return _mutate(w, tx_id, actor, f"flag transaction {tx_id}", change)
+
+
+def reconcile(
+    world: World | str,
+    tx_id: str,
+    lookup: Callable[[str], dict[str, Any] | None],
+    *,
+    actor: str,
+) -> str:
+    """Resolve an executing transaction whose outcome is unknown.
+
+    ``lookup(idempotency_key)`` consults the external system's durable
+    receipt record. A found receipt moves the transaction to observed
+    (classification ``"observed"``) without re-executing. A definitive
+    absence (lookup returns None) moves it back to authorized
+    (classification ``"retryable"``). If lookup itself raises, the
+    transaction is flagged needs_review and the classification is
+    ``"unknown"``: an unreachable external record is never treated as
+    proof the action did not happen.
+    """
+    _require_str(actor, "actor")
+    if not callable(lookup):
+        raise TypeError("lookup must be callable")
+    w = _coerce_world(world)
+    current = get_transaction(w, tx_id)
+    if current["status"] != EXECUTING:
+        raise TransactionError(
+            f"only an executing transaction can be reconciled, "
+            f"this one is {current['status']}"
+        )
+    try:
+        receipt = lookup(str(current["idempotency_key"]))
+    except Exception:
+        flag_for_review(
+            w, tx_id, actor=actor,
+            reason="reconciliation lookup failed; outcome unknown",
+        )
+        return "unknown"
+    if receipt is not None:
+        if not isinstance(receipt, dict) or (
+            receipt.get("idempotency_key") != current["idempotency_key"]
+        ):
+            flag_for_review(
+                w, tx_id, actor=actor,
+                reason="reconciliation found a receipt with a wrong key",
+            )
+            return "unknown"
+
+        def found(record: dict[str, Any]) -> dict[str, Any]:
+            record = _move(record, OBSERVED)
+            record["receipt"] = copy.deepcopy(receipt)
+            record["reconciliations"] = int(record["reconciliations"]) + 1
+            return record
+
+        _mutate(w, tx_id, actor, f"reconcile transaction {tx_id}", found)
+        return "observed"
+
+    def absent(record: dict[str, Any]) -> dict[str, Any]:
+        record = _move(record, AUTHORIZED)
+        record["reconciliations"] = int(record["reconciliations"]) + 1
+        return record
+
+    _mutate(w, tx_id, actor, f"reconcile transaction {tx_id}", absent)
+    return "retryable"
