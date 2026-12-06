@@ -7,7 +7,7 @@ via the shipped ``challenge_evidence``), then starts one transaction
 against the simulated external double and "crashes" after the effect
 lands (receipt recorded, transaction durably ``executing``). Three
 bundles are derived from the same final state (WORLD packet, lossy
-summary, prose journal); a fresh ``agent_b.py`` subprocess per
+summary, prose journal); a fresh ``xmodel_agent_b.py`` subprocess per
 condition reads only its bundle, consults the double for a receipt
 lookup, and writes a reconstruction. The independent evaluator scores
 each reconstruction against generator-recorded ground truth.
@@ -208,7 +208,7 @@ def build_agent_a(
 def run_condition(
     bundle_path: Path, fmt: str, double_path: Path, out_dir: Path, index: int
 ) -> tuple[dict, float, int]:
-    """Run agent_b.py in a fresh subprocess on one bundle.
+    """Run xmodel_agent_b.py in a fresh subprocess on one bundle.
 
     Returns (reconstruction, wall seconds, bundle word count)."""
     bundle_text = bundle_path.read_text()
@@ -217,7 +217,7 @@ def run_condition(
     proc = subprocess.run(
         [
             sys.executable,
-            str(HERE / "agent_b.py"),
+            str(HERE / "xmodel_agent_b.py"),
             "--bundle",
             str(bundle_path),
             "--format",
@@ -234,7 +234,7 @@ def run_condition(
     )
     elapsed = time.perf_counter() - start
     if proc.returncode != 0:
-        raise RuntimeError(f"agent_b ({fmt}) failed: {proc.stderr.strip()}")
+        raise RuntimeError(f"xmodel_agent_b ({fmt}) failed: {proc.stderr.strip()}")
     return json.loads(recon_path.read_text()), elapsed, len(bundle_text.split())
 
 
@@ -378,8 +378,8 @@ def main(argv: list[str] | None = None) -> int:
         "bundle_words_mean",
         "effect_count_max",
     ):
-        row = " ".join(f"{results['conditions'][c][key]:>10}" for c in CONDITIONS)
-        print(f"{key:<26}{row}")
+        line = " ".join(f"{results['conditions'][c][key]:>10}" for c in CONDITIONS)
+        print(f"{key:<26}{line}")
     return 0
 
 

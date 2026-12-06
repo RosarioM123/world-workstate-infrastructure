@@ -33,7 +33,7 @@ def _load(name, path):
 
 scenario_mod = _load("xmodel_scenario", XMODEL / "scenario.py")
 evaluator_mod = _load("xmodel_evaluator", XMODEL / "evaluator.py")
-agent_b_mod = _load("xmodel_agent_b", XMODEL / "agent_b.py")
+agent_b_mod = _load("xmodel_agent_b", XMODEL / "xmodel_agent_b.py")
 double_mod = _load("xmodel_double", DOUBLE_PATH)
 
 

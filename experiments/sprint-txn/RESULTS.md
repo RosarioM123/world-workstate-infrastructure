@@ -73,7 +73,7 @@ Two real failures, both in the harness, both instructive:
 ## Reproduce
 
 ```bash
-.venv/bin/python experiments/sprint-txn/run_experiment.py
+.venv/bin/python experiments/sprint-txn/run_txn_experiment.py
 ```
 
 Writes `results/run-2026-12-06.json`. Reduced runs for smoke tests:

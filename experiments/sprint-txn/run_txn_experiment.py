@@ -7,7 +7,7 @@ arm. Writes measured results to results/run-2026-12-06.json and
 prints a summary. Simulated throughout; no real external action and
 no real model is involved.
 
-Usage: .venv/bin/python experiments/sprint-txn/run_experiment.py
+Usage: .venv/bin/python experiments/sprint-txn/run_txn_experiment.py
 """
 
 from __future__ import annotations

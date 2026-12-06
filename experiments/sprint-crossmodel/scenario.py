@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
+from typing import Any
 
 MASTER_SEED = 20261206
 FAMILIES = ("research", "finance", "software")
@@ -27,7 +28,7 @@ FAMILIES = ("research", "finance", "software")
 # Slot pools. Small on purpose: the reader rules are fixed, so the
 # generator varies the facts, not the sentence shapes.
 
-_RESEARCH = {
+_RESEARCH: dict[str, list[Any]] = {
     "domain": [
         "solid-state battery cell",
         "small modular reactor",
@@ -55,7 +56,7 @@ _RESEARCH = {
     "understated": ["12", "18", "25"],
 }
 
-_FINANCE = {
+_FINANCE: dict[str, list[Any]] = {
     "company": [
         ("Helix Robotics", "warehouse automation"),
         ("Northbeam Energy", "grid storage"),
@@ -76,7 +77,7 @@ _FINANCE = {
     "understated": ["12", "18", "25"],
 }
 
-_SOFTWARE = {
+_SOFTWARE: dict[str, list[Any]] = {
     "service": ["billing webhook service", "search indexer", "auth token service"],
     "feature": ["idempotency", "pagination", "token refresh"],
     "components": [

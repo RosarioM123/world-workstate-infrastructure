@@ -13,7 +13,7 @@ unchanged.
 15 scenarios (5 seeds x 3 families: research diligence, finance memo,
 software task), 3 conditions each, 45 scripted handoffs per phase.
 VCR is the mean of 18 required-element scores (1 full, 0.5 partial,
-0 miss). Recovery time is the agent_b subprocess wall time.
+0 miss). Recovery time is the xmodel_agent_b subprocess wall time.
 
 ### Phase A (current packet, no transactions section)
 

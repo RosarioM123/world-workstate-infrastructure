@@ -56,5 +56,5 @@ here.
 ## Reproduce
 
 ```bash
-.venv/bin/python experiments/sprint-evidence/run_experiment.py
+.venv/bin/python experiments/sprint-evidence/run_evidence_experiment.py
 ```

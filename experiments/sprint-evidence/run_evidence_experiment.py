@@ -16,6 +16,7 @@ import sys
 import time
 import tracemalloc
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -73,10 +74,11 @@ def generate(n_evidence: int, seed: int):
         decisions.append(decision)
         for c in cited_claims:
             add(c.id, decision.id)
-    tasks = []
+    tasks: list[Task] = []
+    served_pool: list[Decision | Claim] = [*decisions, *claims]
     n_tasks = n_evidence // 4
     for i in range(n_tasks):
-        served = rng.choice(decisions + claims)
+        served = rng.choice(served_pool)
         task = Task(title=f"task {i}", id=f"t{i}", serves=[served.id])
         add(served.id, task.id)
         if tasks and rng.random() < 0.2:
@@ -185,7 +187,7 @@ def run_size(n_evidence: int) -> dict:
 
 
 def main() -> int:
-    results = {
+    results: dict[str, Any] = {
         "experiment": "sprint-evidence",
         "simulated": True,
         "master_seed": MASTER_SEED,

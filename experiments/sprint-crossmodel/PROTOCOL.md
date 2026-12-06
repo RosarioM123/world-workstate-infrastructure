@@ -47,7 +47,7 @@ Agent A's termination (Assignment 2 transaction lifecycle).
     key), the blocked task, and the open question. No ids, no field
     structure, no version.
 - One scripted Agent B per condition, run as a fresh subprocess
-  (`agent_b.py`) that reads ONLY the bundle file plus the external
+  (`xmodel_agent_b.py`) that reads ONLY the bundle file plus the external
   double's path for a receipt lookup. It never opens the world file
   and never imports `world`. It writes a reconstruction JSON. The
   readers are rule-based (fixed regexes and section rules); they
@@ -124,7 +124,7 @@ Derived counts:
   listed as accepted; A2 listed as active; C1 listed as asserted
   or settled (status asserted, or verification not disputed, while
   the claim is listed). Else 0.
-- Recovery time: wall seconds of the agent_b subprocess.
+- Recovery time: wall seconds of the xmodel_agent_b subprocess.
 - Bundle size: word count of the bundle file. A word count,
   labeled as words, NOT a token count.
 - Human intervention: 0 by construction for scripted agents;
