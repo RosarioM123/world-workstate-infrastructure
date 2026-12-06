@@ -23,6 +23,12 @@ from .handoff import (
     render_packet_text,
     save_state,
 )
+from .impact import (
+    challenge_evidence,
+    dependency_graph,
+    impact_of_claim,
+    impact_of_evidence,
+)
 from .provenance import (
     classify_evidence,
     decisions_for_evidence,
@@ -60,15 +66,19 @@ __all__ = [
     "__version__",
     "affected_by_evidence",
     "approve_decision",
+    "challenge_evidence",
     "classify_evidence",
     "content_hash_for",
     "continuation_packet",
     "decisions_for_evidence",
     "decisions_for_source",
+    "dependency_graph",
     "ed25519",
     "evidence_for_assumption",
     "explain_decision",
     "fieldcrypto",
+    "impact_of_claim",
+    "impact_of_evidence",
     "load_state",
     "new_research_project",
     "packet_from_state",

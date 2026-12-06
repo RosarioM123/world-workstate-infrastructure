@@ -1,0 +1,222 @@
+"""Evidence invalidation and dependency propagation (Prompt 9 P2).
+
+When evidence is challenged, three things must happen, all of
+them deterministic: the original evidence is preserved exactly as
+recorded, the challenge is recorded next to it, and everything
+that rests on the challenged evidence is identified and flagged
+for reassessment. Nothing downstream may remain silently
+verified: a claim whose evidence is contradicted stops reading as
+settled here, and :func:`world.provenance.unsupported_conclusions`
+reports every live decision the challenge reaches.
+
+The dependency structure is a graph over the links the handoff
+state already records (see :func:`dependency_graph`): evidence is
+cited by claims and decisions and validates assumptions; claims
+are rested on by decisions; claims, decisions, and assumptions
+are served by tasks; tasks depend on and contain other tasks;
+superseded entities propagate to their successors. Propagation is
+a transitive closure over that graph, in state order, with no
+model in the loop.
+
+:func:`world.research.affected_by_evidence` is the Prompt 6 pilot
+version of the blast-radius query: it predates the Claim entity,
+so it cannot see claim-mediated effects. This module generalizes
+it; the pilot function is kept for the pilot's own API.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+from .handoff import AgentState, Evidence, validate_state
+
+__all__ = [
+    "challenge_evidence",
+    "dependency_graph",
+    "impact_of_claim",
+    "impact_of_evidence",
+]
+
+
+def _require_state(state: Any) -> AgentState:
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    return state
+
+
+def _require_str(value: Any, name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    return value
+
+
+def dependency_graph(state: AgentState) -> dict[str, list[str]]:
+    """Who depends on whom, as an adjacency map over entity ids.
+
+    Keys are the ids of evidence, claims, decisions, assumptions,
+    and tasks; each value lists the ids that directly depend on
+    the key, in state order, deduplicated. The edges are exactly
+    the links the state records:
+
+    - a claim depends on each evidence item it cites;
+    - a decision depends on each evidence item and claim it cites;
+    - an assumption depends on the evidence that validated it;
+    - a task depends on the claims, decisions, and assumptions it
+      serves, on the tasks in its ``depends_on``, and on its
+      parent task;
+    - a successor decision or claim depends on the entity it
+      supersedes, so an effect on an old revision reaches the
+      current one.
+
+    Entities without ids cannot be linked and do not appear.
+    """
+    _require_state(state)
+    dependents: dict[str, list[str]] = {}
+
+    def add(dependency: str | None, dependent: str) -> None:
+        if dependency and dependent:
+            bucket = dependents.setdefault(dependency, [])
+            if dependent not in bucket:
+                bucket.append(dependent)
+
+    for c in state.claims:
+        for eid in c.evidence_ids:
+            add(eid, c.id)
+        add(c.supersedes, c.id)
+    for d in state.decisions:
+        for eid in d.evidence_ids:
+            add(eid, d.id)
+        for cid in d.claim_ids:
+            add(cid, d.id)
+        add(d.supersedes, d.id)
+    for a in state.assumptions:
+        add(a.validated_by, a.id)
+    for t in state.tasks:
+        for served in t.serves:
+            add(served, t.id)
+        for dep in t.depends_on:
+            add(dep, t.id)
+        add(t.parent_id, t.id)
+    return dependents
+
+
+def _impact_from(state: AgentState, start_id: str) -> dict[str, list[Any]]:
+    """Transitive dependents of one entity, partitioned by section."""
+    graph = dependency_graph(state)
+    reached: set[str] = set()
+    stack = [start_id]
+    while stack:
+        current = stack.pop()
+        for dependent in graph.get(current, []):
+            if dependent not in reached:
+                reached.add(dependent)
+                stack.append(dependent)
+    return {
+        "claims": [c for c in state.claims if c.id in reached],
+        "decisions": [d for d in state.decisions if d.id in reached],
+        "assumptions": [a for a in state.assumptions if a.id in reached],
+        "tasks": [t for t in state.tasks if t.id in reached],
+    }
+
+
+def impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[Any]]:
+    """Everything that rests on one evidence item, transitively.
+
+    The blast radius of the item being challenged or superseded:
+    the claims citing it, the decisions citing it directly or
+    resting on an affected claim (or superseding an affected
+    decision), the assumptions it validated, and the tasks serving
+    or depending on any of those. Each list is in state order.
+    Raises KeyError when no evidence item carries the id: an
+    impact report for an unknown item would silently read as
+    "nothing affected".
+    """
+    _require_state(state)
+    _require_str(evidence_id, "evidence_id")
+    if not any(e.id == evidence_id for e in state.evidence):
+        raise KeyError(f"no evidence with id {evidence_id!r} in this state")
+    return _impact_from(state, evidence_id)
+
+
+def impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]:
+    """Everything that rests on one claim, transitively.
+
+    The decisions resting on the claim (and their successors) and
+    the tasks serving or depending on any of those. Raises
+    KeyError for an unknown claim id, for the same reason
+    :func:`impact_of_evidence` does.
+    """
+    _require_state(state)
+    _require_str(claim_id, "claim_id")
+    if not any(c.id == claim_id for c in state.claims):
+        raise KeyError(f"no claim with id {claim_id!r} in this state")
+    return _impact_from(state, claim_id)
+
+
+def challenge_evidence(
+    state: AgentState, evidence_id: str, *, challenge: Evidence
+) -> tuple[AgentState, dict[str, list[Any]]]:
+    """Record a contradiction against one evidence item.
+
+    Pure function; the input is not mutated. Returns the new state
+    and the impact report for the challenged item in that state.
+
+    The original evidence item is preserved byte for byte: a
+    challenge never edits or removes what was recorded. The
+    ``challenge`` item (which must have stance ``"contradicts"``
+    and its own id) is appended to the evidence section and linked
+    into every claim that cited the challenged item, so the
+    contradiction sits next to the support it disputes. Each such
+    claim that is still live (``"asserted"`` or ``"contested"``)
+    is flagged: status becomes ``"contested"`` and verification
+    becomes ``"disputed"`` (a ``"refuted"`` verification is a
+    stronger recorded outcome and is kept). Historical claims
+    (``"superseded"``, ``"retracted"``) are left as recorded.
+
+    Decisions are deliberately NOT status-changed here: a decision
+    status change is a deliberate recorded act (see
+    ``world.research.approve_decision``), not a side effect. The
+    flagging for decisions is the returned impact report plus
+    :func:`world.provenance.unsupported_conclusions`, which
+    reports every live decision citing challenged evidence as
+    ``evidence_challenged`` from the moment the challenge is
+    saved. No affected conclusion stays silently verified.
+
+    Raises KeyError for an unknown ``evidence_id`` and ValueError
+    when the challenge does not contradict, has no id, or reuses
+    an existing evidence id. The resulting state is validated
+    before it is returned, so a challenge can never produce an
+    invalid graph.
+    """
+    _require_state(state)
+    _require_str(evidence_id, "evidence_id")
+    if not isinstance(challenge, Evidence):
+        raise TypeError(
+            f"challenge must be an Evidence, got {type(challenge).__name__}"
+        )
+    if not any(e.id == evidence_id for e in state.evidence):
+        raise KeyError(f"no evidence with id {evidence_id!r} in this state")
+    if challenge.stance != "contradicts":
+        raise ValueError(
+            f"a challenge must contradict, got stance {challenge.stance!r}"
+        )
+    if not challenge.id:
+        raise ValueError("a challenge needs its own evidence id")
+    if any(e.id == challenge.id for e in state.evidence):
+        raise ValueError(f"duplicate evidence id {challenge.id!r}")
+
+    out = deepcopy(state)
+    affected_claim_ids = {c.id for c in out.claims if evidence_id in c.evidence_ids}
+    out.evidence.append(deepcopy(challenge))
+    for claim in out.claims:
+        if claim.id not in affected_claim_ids:
+            continue
+        if challenge.id not in claim.evidence_ids:
+            claim.evidence_ids.append(challenge.id)
+        if claim.status in ("asserted", "contested"):
+            claim.status = "contested"
+            if claim.verification != "refuted":
+                claim.verification = "disputed"
+    validate_state(out)
+    return out, impact_of_evidence(out, evidence_id)
