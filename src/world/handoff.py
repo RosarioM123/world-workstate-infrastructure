@@ -7,9 +7,13 @@ Two operations, stdlib only, no LLM provider dependency:
 
 The work state is a structured document with seven sections:
 objective, decisions, assumptions, evidence, tasks, open questions,
-next actions. It is stored under the reserved ``"handoff"`` key of
-the world's JSON document. A fresh agent needs nothing but the world
-name to recover the canonical state:
+next actions. Prompt 9 adds four more, for evidence-backed state:
+sources, claims, artifacts, and verifications (see
+``docs/EVIDENCE_MODEL.md``). The new sections are additive; states
+saved before they existed load with them empty. It is stored under
+the reserved ``"handoff"`` key of the world's JSON document. A
+fresh agent needs nothing but the world name to recover the
+canonical state:
 
     state = load_state("research-acme")   # objective, decisions, ...
 
@@ -31,6 +35,8 @@ deterministic plain text (:func:`render_packet_text`).
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -38,10 +44,15 @@ from .core import World
 
 __all__ = [
     "AgentState",
+    "Artifact",
     "Assumption",
+    "Claim",
     "Decision",
     "Evidence",
+    "Source",
     "Task",
+    "VerificationResult",
+    "content_hash_for",
     "continuation_packet",
     "load_state",
     "packet_from_state",
@@ -68,6 +79,52 @@ ASSUMPTION_CONFIDENCES = ("low", "medium", "high")
 ASSUMPTION_STATUSES = ("active", "validated", "invalidated", "stale")
 #: Lifecycle states of a task (docs/DATA_MODEL_PROPOSAL.md).
 TASK_STATUSES = ("proposed", "in_progress", "blocked", "done", "dropped")
+#: Lifecycle states of a claim (Prompt 9, docs/EVIDENCE_MODEL.md).
+CLAIM_STATUSES = ("asserted", "contested", "superseded", "retracted")
+#: Verification states of a claim. These record the outcome of
+#: deterministic integrity checks (content hashes match, cited
+#: evidence is present and unchallenged). They never assert that
+#: the claim is factually true; see docs/EVIDENCE_MODEL.md.
+CLAIM_VERIFICATIONS = ("unverified", "verified", "disputed", "refuted")
+#: Stances an evidence item takes toward the claims it bears on.
+EVIDENCE_STANCES = ("supports", "contradicts", "context")
+#: Subject kinds a verification result can name.
+VERIFICATION_SUBJECT_KINDS = ("claim", "evidence", "source", "artifact", "decision")
+#: Outcomes of a verification check.
+VERIFICATION_OUTCOMES = ("passed", "failed")
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def content_hash_for(content: str | bytes) -> str:
+    """SHA-256 hex digest of source or artifact content.
+
+    The deterministic way to fill a ``content_hash`` field: hash
+    the exact bytes the source or artifact held when it was
+    recorded. A later reader rehashes the content it holds and
+    compares; a mismatch proves the content changed, which is an
+    integrity statement about the record, not a truth statement
+    about any claim the content supports.
+    """
+    if isinstance(content, str):
+        data = content.encode("utf-8")
+    elif isinstance(content, bytes):
+        data = content
+    else:
+        raise TypeError(
+            f"content must be a string or bytes, got {type(content).__name__}"
+        )
+    return hashlib.sha256(data).hexdigest()
+
+
+def _require_content_hash(value: Any, field_name: str) -> str:
+    _require_str_field(value, field_name)
+    if value and not _SHA256_HEX_RE.match(value):
+        raise ValueError(
+            f"{field_name} must be empty or a lowercase SHA-256 hex digest "
+            f"(64 hex characters), got {value!r}"
+        )
+    return value
 
 
 def _require_str_field(value: Any, field_name: str) -> str:
@@ -113,6 +170,133 @@ def _require_str_list(value: Any, field_name: str) -> list[str]:
 
 
 @dataclass
+class Source:
+    """A first-class source a claim or evidence item rests on.
+
+    ``reference`` is the citation (a path, URL, or document name);
+    WORLD stores the reference, not the content. ``content_hash``
+    is the SHA-256 of the content as recorded (see
+    :func:`content_hash_for`), so a later reader holding the
+    content can check it is the same content; an empty hash means
+    none was recorded. ``retrieved_by`` and ``retrieved_at`` are
+    attribution: the actor string and timestamp the recorder
+    asserted. Actor is self-asserted everywhere in WORLD, so these
+    fields record what was claimed, never a verified identity.
+    """
+
+    reference: str
+    id: str = ""
+    title: str = ""
+    kind: str = ""
+    content_hash: str = ""
+    retrieved_by: str = ""
+    retrieved_at: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str_field(self.reference, "reference")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.title, "title")
+        _require_str_field(self.kind, "kind")
+        _require_content_hash(self.content_hash, "content_hash")
+        _require_str_field(self.retrieved_by, "retrieved_by")
+        _require_str_field(self.retrieved_at, "retrieved_at")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Source:
+        if not isinstance(data, dict):
+            raise TypeError(f"source must be a dict, got {type(data).__name__}")
+        return cls(
+            reference=data["reference"],
+            id=data.get("id", ""),
+            title=data.get("title", ""),
+            kind=data.get("kind", ""),
+            content_hash=data.get("content_hash", ""),
+            retrieved_by=data.get("retrieved_by", ""),
+            retrieved_at=data.get("retrieved_at", ""),
+        )
+
+
+@dataclass
+class Claim:
+    """An assertion whose support can be inspected and challenged.
+
+    Before Prompt 9 a claim existed only as the free-text ``claim``
+    field inside an :class:`Evidence` item, so nothing could link
+    to it, contest it, or track its revisions. As an entity it
+    carries: ``evidence_ids``, the evidence items bearing on it
+    (each item's ``stance`` says whether it supports, contradicts,
+    or merely contextualizes the claim); ``confidence`` on the same
+    scale assumptions use; ``verification``, the outcome state of
+    deterministic integrity checks over the claim's record (see
+    ``CLAIM_VERIFICATIONS``: integrity only, never factual truth);
+    ``status``, the lifecycle state, with ``supersedes`` giving
+    revision and supersession history the way decisions have it;
+    and ``asserted_by`` / ``asserted_at`` attribution (actor is
+    self-asserted, as everywhere in WORLD).
+    """
+
+    text: str
+    id: str = ""
+    status: str = "asserted"
+    confidence: str = "medium"
+    verification: str = "unverified"
+    evidence_ids: list[str] = field(default_factory=list)
+    supersedes: str | None = None
+    asserted_by: str = ""
+    asserted_at: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str_field(self.text, "text")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.status, "status")
+        if self.status not in CLAIM_STATUSES:
+            raise ValueError(
+                f"invalid claim status {self.status!r}: "
+                f"use one of {', '.join(CLAIM_STATUSES)}"
+            )
+        _require_str_field(self.confidence, "confidence")
+        if self.confidence not in ASSUMPTION_CONFIDENCES:
+            raise ValueError(
+                f"invalid claim confidence {self.confidence!r}: "
+                f"use one of {', '.join(ASSUMPTION_CONFIDENCES)}"
+            )
+        _require_str_field(self.verification, "verification")
+        if self.verification not in CLAIM_VERIFICATIONS:
+            raise ValueError(
+                f"invalid claim verification {self.verification!r}: "
+                f"use one of {', '.join(CLAIM_VERIFICATIONS)}"
+            )
+        object.__setattr__(
+            self, "evidence_ids", _require_str_list(self.evidence_ids, "evidence_ids")
+        )
+        _require_optional_str_field(self.supersedes, "supersedes")
+        _require_str_field(self.asserted_by, "asserted_by")
+        _require_str_field(self.asserted_at, "asserted_at")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Claim:
+        if not isinstance(data, dict):
+            raise TypeError(f"claim must be a dict, got {type(data).__name__}")
+        return cls(
+            text=data["text"],
+            id=data.get("id", ""),
+            status=data.get("status", "asserted"),
+            confidence=data.get("confidence", "medium"),
+            verification=data.get("verification", "unverified"),
+            evidence_ids=data.get("evidence_ids", []),
+            supersedes=data.get("supersedes"),
+            asserted_by=data.get("asserted_by", ""),
+            asserted_at=data.get("asserted_at", ""),
+        )
+
+
+@dataclass
 class Decision:
     """A decision the agent made, with the reasoning behind it.
 
@@ -121,6 +305,9 @@ class Decision:
     ``status`` is the lifecycle state (default ``"accepted"``).
     ``supersedes`` names the id of the decision this one replaces, and
     ``evidence_ids`` links to the :class:`Evidence` items backing it.
+    ``claim_ids`` links to the :class:`Claim` objects the decision
+    rests on, so evidence can reach the decision through the claims
+    it supports (Prompt 9 dependency propagation).
     """
 
     text: str
@@ -129,6 +316,7 @@ class Decision:
     status: str = "accepted"
     supersedes: str | None = None
     evidence_ids: list[str] = field(default_factory=list)
+    claim_ids: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         _require_str_field(self.text, "text")
@@ -143,6 +331,9 @@ class Decision:
         _require_optional_str_field(self.supersedes, "supersedes")
         object.__setattr__(
             self, "evidence_ids", _require_str_list(self.evidence_ids, "evidence_ids")
+        )
+        object.__setattr__(
+            self, "claim_ids", _require_str_list(self.claim_ids, "claim_ids")
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -159,6 +350,7 @@ class Decision:
             status=data.get("status", "accepted"),
             supersedes=data.get("supersedes"),
             evidence_ids=data.get("evidence_ids", []),
+            claim_ids=data.get("claim_ids", []),
         )
 
 
@@ -168,19 +360,35 @@ class Evidence:
 
     ``id`` is a stable, author-assigned identifier that decisions and
     assumptions link to; ``kind`` classifies the basis (for example
-    ``"measurement"``, ``"document"``, ``"quote"``).
+    ``"measurement"``, ``"document"``, ``"quote"``). ``source`` is
+    the free-text citation it has always been; ``source_id``
+    (Prompt 9) optionally links to a first-class :class:`Source`
+    carrying the content hash. ``stance`` says how this item bears
+    on the claims that link to it: ``"supports"`` (the default, and
+    what every pre-Prompt 9 item means), ``"contradicts"``, or
+    ``"context"``. Contradictory evidence is how a claim gets
+    challenged without deleting the original item.
     """
 
     claim: str
     source: str = ""
     id: str = ""
     kind: str = ""
+    source_id: str | None = None
+    stance: str = "supports"
 
     def __post_init__(self) -> None:
         _require_str_field(self.claim, "claim")
         _require_str_field(self.source, "source")
         _require_str_field(self.id, "id")
         _require_str_field(self.kind, "kind")
+        _require_optional_str_field(self.source_id, "source_id")
+        _require_str_field(self.stance, "stance")
+        if self.stance not in EVIDENCE_STANCES:
+            raise ValueError(
+                f"invalid evidence stance {self.stance!r}: "
+                f"use one of {', '.join(EVIDENCE_STANCES)}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -194,6 +402,8 @@ class Evidence:
             source=data.get("source", ""),
             id=data.get("id", ""),
             kind=data.get("kind", ""),
+            source_id=data.get("source_id"),
+            stance=data.get("stance", "supports"),
         )
 
 
@@ -331,11 +541,125 @@ class Task:
 
 
 @dataclass
+class Artifact:
+    """A produced file or object the work refers to.
+
+    Field set from docs/DATA_MODEL_PROPOSAL.md section 8.2, plus a
+    ``content_hash`` (Prompt 9) so the artifact's integrity can be
+    checked the way a source's can. WORLD stores the reference
+    (``location``), never the artifact bytes. ``produced_by``
+    names the id of the task that produced it, when one did.
+    """
+
+    location: str
+    id: str = ""
+    kind: str = ""
+    title: str = ""
+    produced_by: str | None = None
+    content_hash: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str_field(self.location, "location")
+        _require_str_field(self.id, "id")
+        _require_str_field(self.kind, "kind")
+        _require_str_field(self.title, "title")
+        _require_optional_str_field(self.produced_by, "produced_by")
+        _require_content_hash(self.content_hash, "content_hash")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Artifact:
+        if not isinstance(data, dict):
+            raise TypeError(f"artifact must be a dict, got {type(data).__name__}")
+        return cls(
+            location=data["location"],
+            id=data.get("id", ""),
+            kind=data.get("kind", ""),
+            title=data.get("title", ""),
+            produced_by=data.get("produced_by"),
+            content_hash=data.get("content_hash", ""),
+        )
+
+
+@dataclass
+class VerificationResult:
+    """The recorded outcome of one deterministic verification check.
+
+    ``subject_id`` names the entity checked, in the section
+    ``subject_kind`` names; ``check`` names what was checked (for
+    example ``"content_hash"`` or ``"evidence_linkage"``);
+    ``outcome`` is ``"passed"`` or ``"failed"``; ``verified_by``
+    and ``verified_at`` are attribution (actor self-asserted, as
+    everywhere in WORLD).
+
+    A passed result proves only that the named check held over the
+    record when it ran: a passed content-hash check proves the
+    content matches the hash on file. It never proves a claim is
+    factually true. Integrity verification and truth verification
+    are different things, and this type records only the first.
+    """
+
+    subject_id: str
+    check: str
+    outcome: str
+    id: str = ""
+    subject_kind: str = "claim"
+    detail: str = ""
+    verified_by: str = ""
+    verified_at: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str_field(self.subject_id, "subject_id")
+        _require_str_field(self.check, "check")
+        _require_str_field(self.outcome, "outcome")
+        if self.outcome not in VERIFICATION_OUTCOMES:
+            raise ValueError(
+                f"invalid verification outcome {self.outcome!r}: "
+                f"use one of {', '.join(VERIFICATION_OUTCOMES)}"
+            )
+        _require_str_field(self.id, "id")
+        _require_str_field(self.subject_kind, "subject_kind")
+        if self.subject_kind not in VERIFICATION_SUBJECT_KINDS:
+            raise ValueError(
+                f"invalid verification subject kind {self.subject_kind!r}: "
+                f"use one of {', '.join(VERIFICATION_SUBJECT_KINDS)}"
+            )
+        _require_str_field(self.detail, "detail")
+        _require_str_field(self.verified_by, "verified_by")
+        _require_str_field(self.verified_at, "verified_at")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> VerificationResult:
+        if not isinstance(data, dict):
+            raise TypeError(
+                f"verification result must be a dict, got {type(data).__name__}"
+            )
+        return cls(
+            subject_id=data["subject_id"],
+            check=data["check"],
+            outcome=data["outcome"],
+            id=data.get("id", ""),
+            subject_kind=data.get("subject_kind", "claim"),
+            detail=data.get("detail", ""),
+            verified_by=data.get("verified_by", ""),
+            verified_at=data.get("verified_at", ""),
+        )
+
+
+@dataclass
 class AgentState:
     """Everything a successor agent needs to continue the work.
 
-    All seven sections are required for a faithful handoff; the
-    round-trip test fails if any of them is lost or altered.
+    All seven original sections are required for a faithful
+    handoff; the round-trip test fails if any of them is lost or
+    altered. The Prompt 9 sections (``sources``, ``claims``,
+    ``artifacts``, ``verifications``) are additive: states saved
+    before they existed load with them empty.
     """
 
     objective: str
@@ -345,6 +669,10 @@ class AgentState:
     next_actions: list[str] = field(default_factory=list)
     assumptions: list[Assumption] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
+    sources: list[Source] = field(default_factory=list)
+    claims: list[Claim] = field(default_factory=list)
+    artifacts: list[Artifact] = field(default_factory=list)
+    verifications: list[VerificationResult] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         _require_str_field(self.objective, "objective")
@@ -353,6 +681,20 @@ class AgentState:
         )
         object.__setattr__(
             self, "evidence", _require_section(self.evidence, "evidence", Evidence)
+        )
+        object.__setattr__(
+            self, "sources", _require_section(self.sources, "sources", Source)
+        )
+        object.__setattr__(
+            self, "claims", _require_section(self.claims, "claims", Claim)
+        )
+        object.__setattr__(
+            self, "artifacts", _require_section(self.artifacts, "artifacts", Artifact)
+        )
+        object.__setattr__(
+            self,
+            "verifications",
+            _require_section(self.verifications, "verifications", VerificationResult),
         )
         object.__setattr__(
             self,
@@ -401,6 +743,12 @@ class AgentState:
             ),
             assumptions=[Assumption.from_dict(a) for a in section("assumptions")],
             tasks=[Task.from_dict(t) for t in section("tasks")],
+            sources=[Source.from_dict(s) for s in section("sources")],
+            claims=[Claim.from_dict(c) for c in section("claims")],
+            artifacts=[Artifact.from_dict(a) for a in section("artifacts")],
+            verifications=[
+                VerificationResult.from_dict(v) for v in section("verifications")
+            ],
         )
 
 
@@ -421,6 +769,15 @@ def validate_state(state: AgentState) -> None:
       reversed in-person decision);
     - every ``evidence_ids`` entry resolves to an evidence id;
     - an assumption's ``validated_by`` resolves to an evidence id;
+    - non-empty ids are unique within sources, claims, artifacts,
+      and verifications; an evidence item's ``source_id`` resolves
+      to a source; a claim's ``evidence_ids`` resolve, its
+      ``supersedes`` target exists, supersession chains have no
+      cycles, and a ``"superseded"`` claim has exactly one
+      successor; a decision's ``claim_ids`` resolve to claims; an
+      artifact's ``produced_by`` resolves to a task; a verification
+      result's ``subject_id`` resolves in the section its
+      ``subject_kind`` names;
     - non-empty task ids are unique; a task's ``parent_id`` resolves
       to a task in the same state, is not the task itself, and parent
       chains have no cycles; every ``depends_on`` entry resolves, is
@@ -447,6 +804,30 @@ def validate_state(state: AgentState) -> None:
             if a.id in assumption_ids:
                 raise ValueError(f"duplicate assumption id {a.id!r}")
             assumption_ids.add(a.id)
+    source_ids: set[str] = set()
+    for s in state.sources:
+        if s.id:
+            if s.id in source_ids:
+                raise ValueError(f"duplicate source id {s.id!r}")
+            source_ids.add(s.id)
+    claim_ids: set[str] = set()
+    for c in state.claims:
+        if c.id:
+            if c.id in claim_ids:
+                raise ValueError(f"duplicate claim id {c.id!r}")
+            claim_ids.add(c.id)
+    artifact_ids: set[str] = set()
+    for art in state.artifacts:
+        if art.id:
+            if art.id in artifact_ids:
+                raise ValueError(f"duplicate artifact id {art.id!r}")
+            artifact_ids.add(art.id)
+    verification_ids: set[str] = set()
+    for v in state.verifications:
+        if v.id:
+            if v.id in verification_ids:
+                raise ValueError(f"duplicate verification id {v.id!r}")
+            verification_ids.add(v.id)
 
     by_id = {d.id: d for d in state.decisions if d.id}
     successors: dict[str, list[str]] = {}
@@ -456,6 +837,11 @@ def validate_state(state: AgentState) -> None:
                 raise ValueError(
                     f"decision {d.id or d.text!r} references unknown "
                     f"evidence id {eid!r}"
+                )
+        for cid in d.claim_ids:
+            if cid not in claim_ids:
+                raise ValueError(
+                    f"decision {d.id or d.text!r} references unknown claim id {cid!r}"
                 )
         if d.supersedes is not None:
             if d.supersedes == d.id and d.id:
@@ -492,6 +878,64 @@ def validate_state(state: AgentState) -> None:
                 f"assumption {a.id or a.text!r} validated_by unknown "
                 f"evidence id {a.validated_by!r}"
             )
+    for e in state.evidence:
+        if e.source_id is not None and e.source_id not in source_ids:
+            raise ValueError(
+                f"evidence {e.id or e.claim!r} references unknown "
+                f"source id {e.source_id!r}"
+            )
+
+    claims_by_id = {c.id: c for c in state.claims if c.id}
+    claim_successors: dict[str, list[str]] = {}
+    for c in state.claims:
+        for eid in c.evidence_ids:
+            if eid not in evidence_ids:
+                raise ValueError(
+                    f"claim {c.id or c.text!r} references unknown evidence id {eid!r}"
+                )
+        if c.supersedes is not None:
+            if c.supersedes == c.id and c.id:
+                raise ValueError(f"claim {c.id!r} supersedes itself")
+            if c.supersedes not in claims_by_id:
+                raise ValueError(
+                    f"claim {c.id or c.text!r} supersedes unknown "
+                    f"claim id {c.supersedes!r}"
+                )
+            claim_successors.setdefault(c.supersedes, []).append(c.id)
+    for c in state.claims:
+        if c.status == "superseded":
+            found = claim_successors.get(c.id, [])
+            if len(found) != 1:
+                raise ValueError(
+                    f"claim {c.id!r} is marked 'superseded' but has "
+                    f"{len(found)} successors; exactly one claim must "
+                    "supersede it (or mark it 'retracted' instead)"
+                )
+    for c in state.claims:
+        seen_claims: set[str] = set()
+        cur_claim = c.supersedes
+        while cur_claim is not None:
+            if cur_claim in seen_claims:
+                raise ValueError(
+                    f"claim supersession cycle through claim id {cur_claim!r}"
+                )
+            seen_claims.add(cur_claim)
+            nxt_claim = claims_by_id.get(cur_claim)
+            cur_claim = nxt_claim.supersedes if nxt_claim is not None else None
+
+    subject_sections = {
+        "claim": claim_ids,
+        "evidence": evidence_ids,
+        "source": source_ids,
+        "artifact": artifact_ids,
+        "decision": decision_ids,
+    }
+    for v in state.verifications:
+        if v.subject_id not in subject_sections[v.subject_kind]:
+            raise ValueError(
+                f"verification {v.id or v.check!r} names unknown "
+                f"{v.subject_kind} id {v.subject_id!r} as its subject"
+            )
 
     task_ids: set[str] = set()
     for t in state.tasks:
@@ -500,7 +944,13 @@ def validate_state(state: AgentState) -> None:
                 raise ValueError(f"duplicate task id {t.id!r}")
             task_ids.add(t.id)
     by_task_id = {t.id: t for t in state.tasks if t.id}
-    servable_ids = decision_ids | assumption_ids
+    for art in state.artifacts:
+        if art.produced_by is not None and art.produced_by not in task_ids:
+            raise ValueError(
+                f"artifact {art.id or art.location!r} produced_by unknown "
+                f"task id {art.produced_by!r}"
+            )
+    servable_ids = decision_ids | assumption_ids | claim_ids
     for t in state.tasks:
         for served_id in t.serves:
             if served_id not in servable_ids:
@@ -707,6 +1157,10 @@ def project_state(state: AgentState) -> AgentState:
         next_actions=list(state.next_actions),
         assumptions=assumptions,
         tasks=tasks,
+        sources=[deepcopy(s) for s in state.sources],
+        claims=[deepcopy(c) for c in state.claims],
+        artifacts=[deepcopy(a) for a in state.artifacts],
+        verifications=[deepcopy(v) for v in state.verifications],
     )
 
 
