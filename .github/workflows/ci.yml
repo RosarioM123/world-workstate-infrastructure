@@ -179,7 +179,7 @@ jobs:
   benchmark:
     # Lightweight benchmark regression: bench_core.py at 1000/5000
     # rows against experiments/perf/baseline.json, failing only past
-    # a 3x tolerance (see experiments/perf/check_regression.py).
+    # a 5x tolerance (see experiments/perf/check_regression.py).
     # No package install: the bench script puts src/ on sys.path.
     # Timing gates on shared runners false-positive, so the tolerance
     # is generous and only a real regression trips it.

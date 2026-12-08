@@ -3,7 +3,7 @@
 Fails (exit 1) when any metric exceeds baseline * tolerance, or when a
 measured size or metric has no baseline entry, so a renamed metric can
 never silently pass. Smaller is better for every metric. The tolerance
-is deliberately generous (default 3x, from baseline.json): shared CI
+is deliberately generous (default 5x, from baseline.json): shared CI
 runners vary run to run, so only a real regression trips the gate.
 
 Usage:

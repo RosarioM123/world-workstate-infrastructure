@@ -54,10 +54,22 @@ def test_current_numbers_pass():
 def test_regression_breaches():
     baseline = _baseline()
     rows = _rows()
-    rows[0]["append_ms"] = baseline["sizes"]["1000"]["append_ms"] * 4.0
+    rows[0]["append_ms"] = baseline["sizes"]["1000"]["append_ms"] * 6.0
     breaches = check_mod.compare(baseline, rows, float(baseline["tolerance"]))
     assert len(breaches) == 1
     assert "append_ms" in breaches[0] and "1000" in breaches[0]
+
+
+def test_runner_variance_within_tolerance():
+    # GitHub runners measured append up to ~3.4x this VM's baseline
+    # on Dec 8 (two CI runs, write path only, local bench at
+    # baseline), so the gate must not trip on that factor. A 3.5x
+    # row passes; a real regression (6x, above) still breaches.
+    baseline = _baseline()
+    rows = _rows()
+    rows[0]["append_ms"] = baseline["sizes"]["1000"]["append_ms"] * 3.5
+    rows[1]["append_ms"] = baseline["sizes"]["5000"]["append_ms"] * 3.5
+    assert check_mod.compare(baseline, rows, float(baseline["tolerance"])) == []
 
 
 def test_exactly_at_tolerance_passes():
