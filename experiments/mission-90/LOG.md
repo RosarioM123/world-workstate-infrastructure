@@ -2334,3 +2334,24 @@ signed events and per-actor auth after Rosario's RBAC decision. Prompt 9
 Priorities 3 to 9 stay paused behind the report except Priority 7,
 absorbed into the benchmark program. Docs only; suite stays 912. Next:
 Rosario's review of the report, then the O1 implementation issue.
+
+## Day 27 - 2026-12-08 13:00 (CI red test named and fixed)
+
+Baseline 912 passed, 2 warnings, 89.27 s, clean tree, local main
+e8e048a. CI run 48056420401 on c5cd3fc failed test (3.11), 1 failed,
+911 passed; the job log downloads now, and the failing test is
+NAMED: test_cli_diff_deeply_nested_state_is_clean_error, a raw
+RecursionError from json.dumps while committing a 1500-deep state
+on 3.11 (same test failed run 47687978117). Fix: _canonical converts
+RecursionError to ValueError("state nested too deeply to serialize");
+update/update_many let that ValueError through; post_update maps it
+to 400. The diff test seeds its deep COMMITTED row directly (valid
+hash chain, verify passes) instead of committing through the
+library, which is version-dependent. Two new core tests (20000-deep
+update/update_many raise ValueError) and one server test (400).
+Full suite 915 passed, 2 warnings; ruff and mypy clean. Pages
+deploy failure named too (Resource not accessible by integration:
+Pages not enabled for the repo; Rosario's manual toggle). The 3.13
+failures stay unconfirmed (truncated logs). Next: Rosario's review
+of the report (Issue #38), then the O1 implementation issue; watch
+the CI run on the new tip for the 3.13 verdict.

@@ -4,8 +4,12 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-08** (Mission Day 27 07:00 session,
-Strategic Research Sprint report, Issue #38: five tracks, one
+**Updated 2026-12-08** (Mission Day 27 13:00 session, CI red
+test named and fixed at the source: `_canonical` converts a
+too-deep state to a clean `ValueError`, the diff test seeds its
+deep row instead of committing it through the library, suite
+912 to 915. Before it, the Day 27 07:00 session's Strategic
+Research Sprint report, Issue #38: five tracks, one
 comprehensive report for Rosario's review, recommending Bet 1
 transaction lifecycle hardening first. Before it, the Day 26 13:00
 session's Zero-Budget Sprint Assignment 5: CI automation, named test
@@ -15,8 +19,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 912 passing, 0 failing (full suite run locally
-2026-12-06, Python 3.12.3; the Day 26 13:00 session added 7 tests
+**Tests:** 915 passing, 0 failing (full suite run locally
+2026-12-08, Python 3.12.3; the Day 27 13:00 session added 3 tests
+pinning the too-deep-state `ValueError` (update, update_many,
+server 400) and redesigned the diff deep-nesting test to seed
+its row. The Day 26 13:00 session added 7 tests
 pinning the benchmark regression checker (pass, breach, boundary,
 missing size, missing metric, exit codes, bench JSON shape). The
 Day 26 07:00 session added 12 tests:
@@ -56,15 +63,21 @@ sprint experiment drivers, then 73 type errors in those scripts
 that had never been type-checked because mypy stops at the first
 duplicate; the drivers were renamed to unique names, the scripts
 annotated, and mypy 2.4.1 plus ruff 0.17.5 are clean over the full
-CI scope locally. The test-job failure is still unconfirmed: the
-job-log download returns 302 to external storage and following it
-times out from the mission environment, and the check-run
-annotations carry only a Node.js deprecation warning. Locally the
-suite passes repeatedly (912, two full runs) and the abuse/soak/
+CI scope locally. The test (3.11) failure is now NAMED and fixed
+(Day 27 13:00): `test_cli_diff_deeply_nested_state_is_clean_error`
+failed with a raw `RecursionError` from `json.dumps` while
+committing a 1500-deep state, because `_canonical` did not
+convert it; the fix converts it to a clean `ValueError` and the
+test seeds its deep row instead of committing it through the
+library. The job logs do download from the mission environment
+now (the earlier timeouts are stale); the two failing 3.13 runs'
+logs are truncated server-side before the test step, so the 3.13
+failure stays unconfirmed until the next CI run. Locally the
+suite passes repeatedly (915, two full runs) and the abuse/soak/
 concurrency subset passes 5x, so no local reproduction exists.
 Assignment 5 adds named property, adversarial, security-scan, and
 benchmark jobs so a future failure is attributable to a suite
-instead of hiding inside a whole-matrix failure. The Day 26 13:00
+instead of hiding inside a whole-matrix failure. The Day 27 13:00
 entry of the prompt-sequence log records the CI status of the new
 main tip after the push.
 

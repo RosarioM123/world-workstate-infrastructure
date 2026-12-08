@@ -482,6 +482,24 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- CI red test named and fixed at the source (Mission Day 27,
+  13:00 session, suite 912 to 915): CI runs 48056420401 and
+  47687978117 failed test (3.11) on
+  `test_cli_diff_deeply_nested_state_is_clean_error`, a raw
+  `RecursionError` from `json.dumps` inside `World.update` of a
+  1500-deep state. `_canonical` now converts `RecursionError` to
+  `ValueError("state nested too deeply to serialize")`, and
+  `update`/`update_many` let that `ValueError` through instead of
+  wrapping only `TypeError`; `POST /v1/update` maps it to 400 so
+  the server cannot 500 on it. The diff test no longer commits
+  the deep state through the library (version-dependent: 3.11
+  cannot canonicalize 1500 levels, 3.12 can); it seeds the
+  COMMITTED row directly with a valid hash chain and asserts
+  `world diff` exits 1 cleanly. Two new core tests pin the
+  `ValueError` for `update` and `update_many` at 20000 levels,
+  and a server test pins the 400. The 3.13 job failures on the
+  Dec 6 runs stay unconfirmed: those job logs are truncated
+  server-side before the test step.
 - A deeply nested JSON body no longer 500s the HTTP server
   (Mission Day 20, Prompt 8): a 120 KB body nested 20,000 levels
   deep returned 500 from an uncaught `RecursionError`. The body
