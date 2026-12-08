@@ -69,17 +69,27 @@ failed with a raw `RecursionError` from `json.dumps` while
 committing a 1500-deep state, because `_canonical` did not
 convert it; the fix converts it to a clean `ValueError` and the
 test seeds its deep row instead of committing it through the
-library. The job logs do download from the mission environment
-now (the earlier timeouts are stale); the two failing 3.13 runs'
-logs are truncated server-side before the test step, so the 3.13
-failure stays unconfirmed until the next CI run. Locally the
-suite passes repeatedly (915, two full runs) and the abuse/soak/
-concurrency subset passes 5x, so no local reproduction exists.
-Assignment 5 adds named property, adversarial, security-scan, and
-benchmark jobs so a future failure is attributable to a suite
-instead of hiding inside a whole-matrix failure. The Day 27 13:00
-entry of the prompt-sequence log records the CI status of the new
-main tip after the push.
+library. Correction the same session: the redesigned test
+asserted the diff exits 1, but CI run 48127160456 on the new tip
+failed test (3.13) on it with `assert 0 == 1`: 3.13 handles 1500
+levels end to end and prints the diff, so the test now pins
+"never tracebacks" (exit 1 cleanly where the interpreter trips,
+valid JSON where it handles the depth). That run also failed the
+benchmark job marginally (append 1.621/1.498 ms vs a 3.0x line of
+1.602/1.467; every other metric at or faster than baseline, and
+the local bench on the same tree is at baseline 0.514/0.499 ms),
+recorded as a slow-runner false positive, not a regression; the
+gate is unchanged on one data point. The job logs do download
+from the mission environment now (the earlier timeouts are
+stale); the two failing 3.13 runs' logs from Dec 6 are truncated
+server-side before the test step. Locally the suite passes
+repeatedly (915, two full runs) and the abuse/soak/concurrency
+subset passes 5x, so no local reproduction exists. Assignment 5
+adds named property, adversarial, security-scan, and benchmark
+jobs so a future failure is attributable to a suite instead of
+hiding inside a whole-matrix failure. The Day 27 13:00 entry of
+the prompt-sequence log records the CI status of the new main
+tip after the push.
 
 **Committed and pushed 2026-11-11:** Prompt 3 (below) and
 Experiment #003 were committed locally as `0dca725` (Experiment #003),

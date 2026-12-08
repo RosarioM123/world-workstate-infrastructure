@@ -2355,3 +2355,17 @@ Pages not enabled for the repo; Rosario's manual toggle). The 3.13
 failures stay unconfirmed (truncated logs). Next: Rosario's review
 of the report (Issue #38), then the O1 implementation issue; watch
 the CI run on the new tip for the 3.13 verdict.
+
+Correction, same session: CI run 48127160456 on the landed tip
+failed test (3.13) on the redesigned diff test (assert 0 == 1):
+3.13 handles a 1500-deep diff end to end and prints valid JSON,
+so the test now pins "never tracebacks" (renamed
+test_cli_diff_deeply_nested_state_never_tracebacks; rc 0 with
+valid JSON, or rc 1 with a clean error). The 3.11 job was
+cancelled by fail-fast, so the _canonical fix on 3.11 is still
+unproven by CI. The same run failed the benchmark job marginally
+(append 1.621/1.498 ms vs 3.0x lines 1.602/1.467; all other
+metrics at or faster than baseline; local bench on the same tree
+at baseline 0.514/0.499 ms): slow-runner false positive, gate
+unchanged. The revised test lands as a follow-up push; the next
+CI run is the check for 3.11 green and the benchmark.

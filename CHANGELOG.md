@@ -494,8 +494,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
   the server cannot 500 on it. The diff test no longer commits
   the deep state through the library (version-dependent: 3.11
   cannot canonicalize 1500 levels, 3.12 can); it seeds the
-  COMMITTED row directly with a valid hash chain and asserts
-  `world diff` exits 1 cleanly. Two new core tests pin the
+  COMMITTED row directly with a valid hash chain and pins that
+  `world diff` never tracebacks: exit 1 with a clean error where
+  the interpreter trips, valid JSON output where it handles the
+  depth (3.13 prints the diff). Two new core tests pin the
   `ValueError` for `update` and `update_many` at 20000 levels,
   and a server test pins the 400. The 3.13 job failures on the
   Dec 6 runs stay unconfirmed: those job logs are truncated
