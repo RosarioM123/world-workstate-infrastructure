@@ -2381,3 +2381,10 @@ and 6.0x breaching. Both CI bench rows pass at 5.0x; a synthetic
 Rosario's review of the report (Issue #38), then the O1
 implementation issue; watch the CI run on the new tip, which
 should be fully green.
+
+CI run 48130562182 on the new tip completed SUCCESS: all jobs
+green (test 3.11, 3.12, 3.13, lint, benchmark, property,
+adversarial, security-scan, dependency-audit, csharp-verifier,
+frontend). CI fully green for the first time since Dec 3. The
+Pages deploy workflow still fails on every tip (Pages not
+enabled for the repo; Rosario's manual toggle).
