@@ -214,13 +214,21 @@ def test_cli_max_input_bytes_flag_boundary_passes(store, tmp_path, capsys):
     assert _history_len(store, "d") == 2
 
 
-def test_cli_diff_deeply_nested_state_is_clean_error(store, capsys):
+def test_cli_diff_deeply_nested_state_never_tracebacks(store, capsys):
     # The deep state is seeded, not committed through the library:
     # committing it is version-dependent (3.11 cannot canonicalize
-    # 1500 levels; see the Day 27 13:00 log entry). On every version
-    # the diff must fail cleanly, whether the load or the walk trips.
+    # 1500 levels; see the Day 27 13:00 log entry). Whether the diff
+    # succeeds or fails is also version-dependent (3.13 handles 1500
+    # levels end to end and prints the diff; 3.11 and 3.12 trip in
+    # the load or the print). The pinned guarantee is the same on
+    # every version: no traceback, ever. A success must print valid
+    # JSON; a failure must be a one-line error with exit 1.
     _seed_deep_committed_state(store)
-    assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 1
+    rc = cli(store, "diff", "d", "--from", "1", "--to", "2")
     captured = capsys.readouterr()
-    assert "error:" in captured.err
     assert "Traceback" not in captured.err
+    assert rc in (0, 1)
+    if rc == 0:
+        json.loads(captured.out)
+    else:
+        assert "error:" in captured.err
