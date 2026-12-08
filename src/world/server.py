@@ -378,6 +378,13 @@ def create_app(
             # A body that parses but is too deeply nested for the
             # canonicalizer is a client error, not a 500 (Prompt 8).
             return _bad_request("state is nested too deeply")
+        except ValueError as e:
+            # _canonical reports a too-deep (or non-finite-float)
+            # state as ValueError; that is a client error too, not
+            # a 500 (Day 27 13:00). Input-shape ValueErrors are
+            # already rejected above, so only serialization failures
+            # reach here.
+            return _bad_request(str(e))
         except ConflictError as e:
             return JSONResponse(
                 status_code=409, content={"error": "conflict", "detail": str(e)}

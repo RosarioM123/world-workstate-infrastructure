@@ -292,6 +292,26 @@ def test_server_resume_accepts_expected_version_and_idempotency_key(store):
     )
 
 
+def test_server_update_too_deeply_nested_state_is_400(store, monkeypatch):
+    # A state that parses but is too deep to canonicalize must stay
+    # a 400, not a 500 (Day 27 13:00). The depth that trips the
+    # encoder differs per interpreter, so the canonicalizer is
+    # stubbed to raise exactly what it raises for a too-deep state.
+    from world import core
+
+    c = make_client(store, allow_unauthenticated_writes=True)
+
+    def _too_deep(state):
+        raise ValueError("state nested too deeply to serialize")
+
+    monkeypatch.setattr(core, "_canonical", _too_deep)
+    r = c.post("/v1/update", json={"state": {"a": 1}})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert "nested too deeply" in r.json()["detail"]
+    assert c.get("/v1/state").json()["state"] == {}
+
+
 def test_server_conflict_checkpoint_resume(store):
     c = make_client(store, allow_unauthenticated_writes=True)
     c.post("/v1/update", json={"state": {"n": 1}})

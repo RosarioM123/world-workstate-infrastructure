@@ -129,9 +129,27 @@ def _utcnow() -> str:
 
 
 def _canonical(state: dict[str, Any]) -> str:
-    return json.dumps(
-        state, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
-    )
+    """Canonical JSON text for a state: sorted keys, no whitespace.
+
+    Raises :class:`ValueError` when the state cannot be serialized,
+    including when it is nested too deeply for this interpreter's
+    encoder (the limit differs per interpreter: 3.11 trips below
+    1500 levels, 3.12 near 10000). Callers map that to a clean
+    client error; it must never escape as a raw RecursionError.
+    """
+    try:
+        return json.dumps(
+            state,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+    except RecursionError as e:
+        # A state too deep for this interpreter's encoder is a clean
+        # input error, not a crash: CI (3.11) failed on the raw
+        # RecursionError escaping World.update (Day 27 13:00).
+        raise ValueError("state nested too deeply to serialize") from e
 
 
 _MISSING: Any = object()  # sentinel: path absent (distinct from JSON null)
@@ -512,7 +530,7 @@ class World:
         )
         try:
             state_text = _canonical(state)
-        except (TypeError, ValueError) as e:
+        except TypeError as e:
             raise ValueError(f"state is not JSON-serializable: {e}") from e
         with closing(self._connect()) as cx:
             cur = self._latest_committed(cx)
@@ -625,7 +643,7 @@ class World:
                 raise TypeError(f"state must be a dict, got {type(state).__name__}")
             try:
                 validated.append((state, _canonical(state)))
-            except (TypeError, ValueError) as e:
+            except TypeError as e:
                 raise ValueError(f"state is not JSON-serializable: {e}") from e
         if not validated:
             return []

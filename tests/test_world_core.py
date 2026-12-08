@@ -354,3 +354,32 @@ def test_checkpoint_time_travel_still_committed_only(tmp_path):
     w = _world_with_rejection(tmp_path)
     w.checkpoint("good")
     assert w.state(checkpoint="good") == {"bal": 20}
+
+
+def _deep_dict(depth):
+    """A dict nested ``depth`` levels deep."""
+    d: dict = {}
+    cur = d
+    for _ in range(depth):
+        cur["a"] = {}
+        cur = cur["a"]
+    return d
+
+
+def test_update_rejects_too_deeply_nested_state(tmp_path):
+    # CI (3.11) failed on this shape: _canonical raised a raw
+    # RecursionError instead of a clean ValueError (Day 27 13:00).
+    # 20000 trips the encoder on every supported version (3.12
+    # trips at 10000, measured; 3.11 trips below 1500, per CI).
+    w = make_world(tmp_path)
+    assert w.update({"n": 1}) == 1
+    with pytest.raises(ValueError, match="nested too deeply"):
+        w.update(_deep_dict(20000))
+    assert w.version == 1  # nothing appended
+
+
+def test_update_many_rejects_too_deeply_nested_state(tmp_path):
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError, match="nested too deeply"):
+        w.update_many([{"n": 1}, _deep_dict(20000)])
+    assert w.version == 0  # nothing appended

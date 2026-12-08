@@ -10,11 +10,13 @@ full-log return) before the fix.
 
 import io
 import json
+import sqlite3
 
 import pytest
 
 from world import World
 from world.cli import main
+from world.core import _row_hash, _utcnow
 
 
 @pytest.fixture()
@@ -26,14 +28,44 @@ def cli(store, *argv):
     return main(["--dir", store, *argv])
 
 
-def _deep_dict(depth):
-    """A dict nested ``depth`` levels deep (parses and canonicalizes)."""
-    d: dict = {}
-    cur = d
-    for _ in range(depth):
-        cur["a"] = {}
-        cur = cur["a"]
-    return d
+def _seed_deep_committed_state(store, depth=1500):
+    """Seed a deeply nested COMMITTED row with a valid hash chain.
+
+    The library cannot commit a state this deep on every interpreter
+    (3.11 raises while canonicalizing 1500 levels; see the Day 27
+    13:00 log entry), so the row is written directly with a
+    hand-built canonical string: the scenario under test is a world
+    file whose deep state was committed elsewhere, for example on
+    another interpreter version. ``verify()`` still passes, so the
+    seeded chain is genuine, not a forgery.
+    """
+    w = World("d", dir=store)
+    w.update({"n": 1})
+    deep_text = '{"a":' * depth + "{}" + "}" * depth
+    cx = sqlite3.connect(w.path)
+    try:
+        prev_hash = cx.execute("SELECT hash FROM versions WHERE seq = 1").fetchone()[0]
+        timestamp = _utcnow()
+        row_hash = _row_hash(
+            prev_hash=prev_hash,
+            seq=2,
+            timestamp=timestamp,
+            actor=None,
+            note="",
+            status="COMMITTED",
+            state_text=deep_text,
+        )
+        cx.execute(
+            "INSERT INTO versions(seq, timestamp, actor, note, state,"
+            " status, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (2, timestamp, None, "", deep_text, "COMMITTED", prev_hash, row_hash),
+        )
+        cx.commit()
+    finally:
+        cx.close()
+    assert w.verify() is True
+    assert w.version == 2
+    return w
 
 
 def _history_len(store, name):
@@ -183,9 +215,11 @@ def test_cli_max_input_bytes_flag_boundary_passes(store, tmp_path, capsys):
 
 
 def test_cli_diff_deeply_nested_state_is_clean_error(store, capsys):
-    w = World("d", dir=store)
-    w.update({"n": 1})
-    w.update(_deep_dict(1500))
+    # The deep state is seeded, not committed through the library:
+    # committing it is version-dependent (3.11 cannot canonicalize
+    # 1500 levels; see the Day 27 13:00 log entry). On every version
+    # the diff must fail cleanly, whether the load or the walk trips.
+    _seed_deep_committed_state(store)
     assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 1
     captured = capsys.readouterr()
     assert "error:" in captured.err
