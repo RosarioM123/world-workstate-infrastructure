@@ -4,11 +4,13 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-06** (Mission Day 26 13:00 session,
-Zero-Budget Sprint Assignment 5: CI automation, named test suites,
-security scanning, benchmark regression; the lint failure is named
-and fixed at the source. Before it, the Day 26 07:00 session's
-Assignment 4 cross-model experiment).
+**Updated 2026-12-08** (Mission Day 27 07:00 session,
+Strategic Research Sprint report, Issue #38: five tracks, one
+comprehensive report for Rosario's review, recommending Bet 1
+transaction lifecycle hardening first. Before it, the Day 26 13:00
+session's Zero-Budget Sprint Assignment 5: CI automation, named test
+suites, security scanning, benchmark regression; the lint failure is
+named and fixed at the source).
 **Version:** 0.1.0.
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**

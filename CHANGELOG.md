@@ -7,6 +7,20 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Strategic Research Sprint report (2026-12-08, Mission Day 27,
+  07:00 session, Issue #38): `docs/STRATEGIC_RESEARCH_SPRINT_REPORT.md`,
+  five tracks, one comprehensive report for Rosario's review. Synthesizes
+  the three measured sprint experiments (transaction: WORLD 0 duplicates
+  vs naive 0.4964 over 10,000 seeded scenarios; evidence: exact propagation
+  in 100/100 challenges to 10,000 entities; cross-model: packet VCR 1.0 vs
+  summary 0.4722 and journal 0.6667), a literature review (MemGPT,
+  Generative Agents, W3C PROV), a competitor comparison grounded in sources
+  checked 2026-12-08 (Mem0, Letta, LangGraph, Temporal), five ranked
+  opportunities, three architecture directions, five formal hypotheses, a
+  benchmark design (HandoffBench, RecoveryBench, EvidenceBench, DriftBench),
+  security and failure-mode analysis, and a recommended direction: build Bet 1
+  transaction lifecycle hardening first. Every number traces to an artifact on
+  disk; nothing unverified is asserted. Docs only; suite stays 912.
 - Zero-Budget Sprint, Assignment 5 (2026-12-06, Mission Day 26,
   13:00 session, suite 905 to 912): GitHub automation (Issue #37).
   Four cheap named jobs join ci.yml on Python 3.12 only, each over
