@@ -12,6 +12,33 @@ import sqlite3
 import pytest
 
 from world import ConflictError, RedactedError, World, fieldcrypto
+from world.core import _deepcopy_state
+
+
+def _run_without_raw_recursion(fn):
+    """Run fn(); return (result, None), or (None, "recursed").
+
+    Test-design note, as in test_world_invariants.py: pytest's
+    recursionindex() compares every traceback frame's f_locals, and
+    each frame here holds a 1200-deep document, so formatting a deep
+    traceback spins for minutes. Deep tests catch RecursionError,
+    record a flag, and fail with a short message outside the except
+    block.
+    """
+    try:
+        return fn(), None
+    except RecursionError:
+        return None, "recursed"
+
+
+def _deep_state_with_secret(depth):
+    """A state nested ``depth`` levels deep with an encrypted field
+    at the bottom; returns (state, dot-path of the secret field)."""
+    doc: dict = {"secret": "s3cr3t"}
+    for _ in range(depth):
+        doc = {"a": doc}
+    return doc, ".".join(["a"] * depth + ["secret"])
+
 
 MASTER = b"master-key-32-bytes-for-tests-0000"
 WRONG = b"wrong-master-key-32-bytes-0000000"
@@ -417,3 +444,128 @@ def test_pinned_hash_column_migrated_on_open(tmp_path):
     assert "pinned_hash" in cols
     assert w2.state(checkpoint="cp1") == {"n": 1}
     assert [c["name"] for c in w2.checkpoints()] == ["cp1"]
+
+
+def test_encrypt_decrypt_deep_state_no_recursion(tmp_path):
+    # Day 28 13:00: a 1200-deep state commits through World.update,
+    # so encrypt_fields and decrypt_fields must not recurse per
+    # document level (copy.deepcopy and the decrypt walk both did).
+    w = World("vault", dir=str(tmp_path))
+    state, field = _deep_state_with_secret(1200)
+    enc, problem = _run_without_raw_recursion(
+        lambda: w.encrypt_fields(MASTER, state, [field])
+    )
+    assert problem is None, "encrypt_fields raised a raw RecursionError"
+    assert enc is not None
+    w.store_field_keys(enc[1])
+    back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, enc[0]))
+    assert problem is None, "decrypt_fields raised a raw RecursionError"
+    assert back == state
+
+
+def test_decrypt_fields_deep_state_no_recursion(tmp_path):
+    # Isolates the decrypt walk from encrypt_fields: the envelope is
+    # built shallow at its own path (an envelope is AAD-bound to the
+    # path it was encrypted at, so it cannot be transplanted deep),
+    # while a sibling subtree nests 1200 levels with no envelopes.
+    # The walk must descend that subtree without recursing.
+    w = World("vault", dir=str(tmp_path))
+    enc, recs = w.encrypt_fields(MASTER, {"secret": "s3cr3t"}, ["secret"])
+    w.store_field_keys(recs)
+    deep: dict = {"leaf": 1}
+    for _ in range(1200):
+        deep = {"a": deep}
+    state = {"secret": enc["secret"], "deep": deep}
+    back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, state))
+    assert problem is None, "decrypt_fields raised a raw RecursionError"
+    assert back["secret"] == "s3cr3t"
+    assert back["deep"] == deep
+
+
+def test_decrypt_fields_error_order_preserved(tmp_path):
+    # The iterative walk must surface errors in the same traversal
+    # order as the recursive walk did: depth-first, dict insertion
+    # order, so the first bad field in that order is named. Each
+    # envelope is transplanted to a different path than it was
+    # encrypted at, so its AAD check fails and the error names the
+    # path where the walk found it.
+    w = World("vault", dir=str(tmp_path))
+    enc_b, recs_b = w.encrypt_fields(MASTER, {"x": "1"}, ["x"])
+    enc_a, recs_a = w.encrypt_fields(MASTER, {"y": "2"}, ["y"])
+    w.store_field_keys(recs_b)
+    w.store_field_keys(recs_a)
+    state = {"b": enc_b["x"], "a": enc_a["y"]}
+    with pytest.raises(fieldcrypto.DecryptionError) as excinfo:
+        w.decrypt_fields(MASTER, state)
+    assert "'b'" in str(excinfo.value)
+    nested = {"z": {"y": enc_a["y"]}, "a": enc_b["x"]}
+    with pytest.raises(fieldcrypto.DecryptionError) as excinfo:
+        w.decrypt_fields(MASTER, nested)
+    assert "'z.y'" in str(excinfo.value)
+
+
+def test_decrypt_fields_restores_bare_list_element(tmp_path):
+    # The old recursive walk checked envelopes only on dict values,
+    # so an envelope sitting directly in a list was silently left
+    # encrypted (verified by replaying the old walk). The iterative
+    # walk decrypts it, so encrypt/decrypt roundtrips at any path.
+    w = World("vault", dir=str(tmp_path))
+    state = {"items": ["s3cr3t", "plain"]}
+    enc, recs = w.encrypt_fields(MASTER, state, ["items.0"])
+    w.store_field_keys(recs)
+    assert w.decrypt_fields(MASTER, enc) == state
+
+
+def test_deepcopy_state_deep_no_recursion():
+    doc: dict = {"leaf": 1}
+    for _ in range(1200):
+        doc = {"a": doc}
+    result, problem = _run_without_raw_recursion(lambda: _deepcopy_state(doc))
+    assert problem is None, "_deepcopy_state raised a raw RecursionError"
+    assert result == doc
+    assert result is not doc
+
+
+def test_deepcopy_state_preserves_shared_identity():
+    shared = {"x": 1}
+    doc = {"a": shared, "b": shared, "c": [shared]}
+    out = _deepcopy_state(doc)
+    assert out["a"] is out["b"] is out["c"][0]
+    assert out["a"] == {"x": 1} and out["a"] is not shared
+    out["a"]["x"] = 2
+    assert doc["a"]["x"] == 1
+
+
+def test_deepcopy_state_handles_cycle():
+    doc: dict = {}
+    doc["self"] = doc
+    out = _deepcopy_state(doc)
+    assert out["self"] is out
+
+
+def test_update_encrypted_deep_state_no_recursion(tmp_path):
+    # End to end: encrypt and commit a deep state. Version-tolerant
+    # like the Day 28 update test: on 3.11 _canonical trips first
+    # with a clean ValueError; a raw RecursionError must never
+    # escape on any version.
+    w = World("vault", dir=str(tmp_path))
+    state, field = _deep_state_with_secret(1200)
+
+    def _run():
+        try:
+            return ("ok", w.update_encrypted(MASTER, state, [field]), None)
+        except RecursionError:
+            return ("recursed", None, None)
+        except ValueError as e:
+            return ("value-error", None, str(e))
+
+    outcome, seq, detail = _run()
+    assert outcome != "recursed", "raw RecursionError escaped update_encrypted"
+    if outcome == "value-error":
+        assert "too deeply" in detail
+        return
+    assert seq == 1
+    stored, _ = w.read()
+    back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, stored))
+    assert problem is None, "decrypt_fields raised a raw RecursionError"
+    assert back == state

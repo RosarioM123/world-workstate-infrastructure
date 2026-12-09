@@ -12,6 +12,7 @@ stale and no refresh API.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -168,6 +169,49 @@ def _loads_state(text: str) -> dict[str, Any]:
         raise ValueError(
             "stored state nested too deeply to parse on this interpreter"
         ) from e
+
+
+def _deepcopy_state(value: Any) -> Any:
+    """Iterative deep copy for JSON-shaped data (dict/list/scalars).
+
+    ``copy.deepcopy`` recurses one frame per level, so it raises a raw
+    RecursionError on a deep-but-storable state (1200 levels commit
+    through :meth:`World.update`, Day 28 07:00). This keeps the same
+    copy semantics for dicts and lists without recursion: an id-keyed
+    memo preserves shared-reference identity and handles cycles, as
+    ``deepcopy`` does. Any other value is copied with
+    ``copy.deepcopy``, as today; only dict/list structure, which the
+    field walk descends into, is copied iteratively. (Day 28 13:00.)
+    """
+    if not isinstance(value, (dict, list)):
+        return copy.deepcopy(value)
+    memo: dict[int, Any] = {}
+    root: dict[str, Any] | list[Any] = {} if isinstance(value, dict) else []
+    memo[id(value)] = root
+    stack: list[tuple[Any, Any]] = [(value, root)]
+    while stack:
+        src, dst = stack.pop()
+        if isinstance(src, dict):
+            for key, item in src.items():
+                dst[key] = _deepcopy_child(item, memo, stack)
+        else:
+            for item in src:
+                dst.append(_deepcopy_child(item, memo, stack))
+    return root
+
+
+def _deepcopy_child(
+    item: Any, memo: dict[int, Any], stack: list[tuple[Any, Any]]
+) -> Any:
+    """Copy one child node for :func:`_deepcopy_state`."""
+    if isinstance(item, (dict, list)):
+        if id(item) in memo:
+            return memo[id(item)]
+        child: dict[str, Any] | list[Any] = {} if isinstance(item, dict) else []
+        memo[id(item)] = child
+        stack.append((item, child))
+        return child
+    return copy.deepcopy(item)
 
 
 _MISSING: Any = object()  # sentinel: path absent (distinct from JSON null)
@@ -1399,8 +1443,6 @@ class World:
         decrypted. ``master_key`` must be at least 16 bytes; it is never
         written to the database.
         """
-        import copy
-
         master = _require_bytes_like(master_key, "master_key")
         if len(master) < 16:
             raise ValueError("master key must be at least 16 bytes")
@@ -1411,7 +1453,7 @@ class World:
         field_list = list(fields)
         for field in field_list:
             _require_str(field, "field")
-        new_state = copy.deepcopy(state)
+        new_state = _deepcopy_state(state)
         records: list[dict[str, Any]] = []
         for field in field_list:
             value = _get_path(new_state, field)
@@ -1573,38 +1615,44 @@ class World:
         list indices, e.g. ``"items.0.secret"``), so it can be passed
         straight to :meth:`redact_field`.
         """
-        import copy
-
         master = _require_bytes_like(master_key, "master_key")
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
-        out = copy.deepcopy(state)
+        out = _deepcopy_state(state)
 
-        def walk(node: Any, path: str) -> None:
-            if isinstance(node, dict):
-                for k, v in list(node.items()):
-                    p = f"{path}.{k}" if path else str(k)
-                    if _fieldcrypto.is_envelope(v):
-                        key_id = str(v.get("key_id", ""))
-                        try:
-                            data_key, _ = self._field_data_key(master, key_id)
-                        except RedactedError as e:
-                            raise RedactedError(str(e), key_id=key_id, field=p) from e
-                        aad = self._enc_aad(self._name, p, key_id)
-                        try:
-                            raw = _fieldcrypto.decrypt(data_key, v, aad)
-                        except _fieldcrypto.DecryptionError as e:
-                            raise _fieldcrypto.DecryptionError(
-                                f"field {p!r}: {e}"
-                            ) from e
-                        node[k] = _fieldcrypto.decode_value(raw)
-                    else:
-                        walk(v, p)
+        # Explicit stack, not recursion: a storable state can nest past
+        # the interpreter recursion limit (Day 28 13:00). Each item is
+        # (parent, key, node, path); children are pushed in reverse
+        # order, so popping visits depth-first, in dict insertion
+        # order and list order, exactly the order the recursive walk
+        # used, including which field's error surfaces first. An
+        # envelope is decrypted in place and never descended into,
+        # as before. The root itself is never treated as an envelope:
+        # the recursive walk iterated its items, so the stack starts
+        # with the root's children.
+        stack: list[tuple[Any, Any, Any, str]] = [
+            (out, k, v, str(k)) for k, v in reversed(list(out.items()))
+        ]
+        while stack:
+            parent, key, node, path = stack.pop()
+            if _fieldcrypto.is_envelope(node):
+                key_id = str(node.get("key_id", ""))
+                try:
+                    data_key, _ = self._field_data_key(master, key_id)
+                except RedactedError as e:
+                    raise RedactedError(str(e), key_id=key_id, field=path) from e
+                aad = self._enc_aad(self._name, path, key_id)
+                try:
+                    raw = _fieldcrypto.decrypt(data_key, node, aad)
+                except _fieldcrypto.DecryptionError as e:
+                    raise _fieldcrypto.DecryptionError(f"field {path!r}: {e}") from e
+                parent[key] = _fieldcrypto.decode_value(raw)
+            elif isinstance(node, dict):
+                for k, v in reversed(list(node.items())):
+                    stack.append((node, k, v, f"{path}.{k}"))
             elif isinstance(node, list):
-                for i, v in enumerate(node):
-                    walk(v, f"{path}.{i}")
-
-        walk(out, "")
+                for i in reversed(range(len(node))):
+                    stack.append((node, i, node[i], f"{path}.{i}"))
         return out
 
     def _envelope_at(self, seq: int, field: str) -> tuple[dict, str]:
