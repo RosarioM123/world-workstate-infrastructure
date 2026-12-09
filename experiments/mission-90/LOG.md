@@ -2401,3 +2401,32 @@ verified not to parse state and needed no fix. 7 new tests, suite
 report (Issue #38), then the O1 implementation issue (receipt
 store, reconciliation, sagas) and the benchmark dataset design;
 watch the CI run on the new tip.
+
+Day 28 07:00: iterative invariant judgment, the recorded Day 27
+19:00 follow-up. CI run 48193990256 on f8aadad completed SUCCESS,
+all 11 jobs green, so CI is fully green for the second consecutive
+tip. Issue #38 still open with 0 comments, no review yet, so
+nothing from the report is built. Probed live: World(no_negative())
+.update() on a 1200-deep state raised a raw RecursionError while
+100 to 990 committed and json handles about 5000 levels, so a
+storable, parseable state could not be judged. Root cause:
+_walk_leaves recursed one Python frame per document level;
+_resolve was bounded by pattern length and _get_path/_set_path
+were already iterative. _walk_leaves and _resolve now use
+explicit stacks with the exact yield order preserved. 9 new tests:
+deep walks at 5000 levels, order pins, version-tolerant
+end-to-end update/update_many tests. Suite 923 to 932, ruff and
+mypy clean. Performance: 5000-deep walk about 5 ms, 20000-deep
+about 26 ms, 1200-deep update about 3 ms. Test-design lesson
+recorded with the tests: a raw RecursionError from a deep
+generator chain must never escape a test body, because pytest's
+recursionindex() compares every traceback frame's f_locals (each
+holding the deep document) and spins for minutes; the new tests
+catch it, flag it, and fail short outside the except block.
+Known edges not fixed: decrypt_fields keeps its recursive inner
+walk (separate surface); custom user invariants can still raise
+RecursionError; _canonical/_loads_state per-interpreter ceilings
+stay clean ValueErrors by design. Next: Rosario's review of the
+report (Issue #38), then the O1 implementation issue (receipt
+store, reconciliation, sagas) and the benchmark dataset design;
+watch the CI run on the new tip.

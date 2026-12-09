@@ -4,7 +4,11 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-08** (Mission Day 27 19:00 session, follow-ups
+**Updated 2026-12-09** (Mission Day 28 07:00 session, follow-up
+to the Day 27 CI-red repair: invariant judgment is iterative, so
+a parseable deep state is judged instead of crashing with a raw
+`RecursionError`, suite 923 to 932. Before it, the Day 27 19:00
+session, follow-ups
 to the 13:00 CI-red repair: a too-deep stored state is a clean
 `ValueError` from every read path and a clean 400 from the state,
 proposal, and resume routes, suite 916 to 923. Before it, the Day
@@ -23,8 +27,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 923 passing, 0 failing (full suite run locally
-2026-12-08, Python 3.12.3; the Day 27 19:00 session added 7 tests
+**Tests:** 932 passing, 0 failing (full suite run locally
+2026-12-09, Python 3.12.3; the Day 28 07:00 session added 9 tests
+pinning iterative invariant judgment (deep `_walk_leaves` and
+`_resolve`, order preservation, end-to-end `update` and
+`update_many` on deep states). The Day 27 19:00 session added 7 tests
 pinning the too-deep stored-state `ValueError` (conversion by stub,
 seeded-row read paths, update and update_many on a deep tip, resume
 and read routes returning 400). The Day 27 13:00 session added 4 tests

@@ -482,6 +482,24 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Invariant judgment is iterative, not recursive (Mission Day 28,
+  07:00 session, suite 923 to 932): judging a state nested past the
+  interpreter recursion limit (about 1000 frames) raised a raw
+  `RecursionError` from `World.update` and `World.update_many`,
+  even though the state parses and stores fine (json handles about
+  5000 levels on 3.12). `_walk_leaves` and `_resolve` in
+  `src/world/invariants.py` now use explicit stacks with the exact
+  yield order preserved (depth-first, dict insertion order, list
+  order), so every shipped invariant judges any parseable state; a
+  5000-deep walk takes about 5 ms and a 20000-deep walk about 26 ms.
+  Nine new tests, including order pins and version-tolerant
+  end-to-end tests through `update` and `update_many` (a clean
+  `ValueError` on 3.11, where `_canonical` trips first; never a raw
+  `RecursionError`). Test-design note recorded with the tests:
+  a raw RecursionError from a deep generator chain must never escape
+  a test body, because pytest's `recursionindex()` compares every
+  traceback frame's locals (each holding the deep document) and
+  spins for minutes formatting the failure.
 - Deeply nested stored states are clean errors, not 500s (Mission
   Day 27, 19:00 session, suite 916 to 923): a world file whose state
   was committed on another interpreter version could hold a document
