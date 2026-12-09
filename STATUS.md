@@ -4,14 +4,17 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-08** (Mission Day 27 13:00 session, CI red
-test named and fixed at the source: `_canonical` converts a
-too-deep state to a clean `ValueError`, the diff test seeds its
-deep row instead of committing it through the library, suite
-912 to 916, benchmark tolerance 3x to 5x after two marginal
-false-positive breaches. Before it, the Day 27 07:00 session's Strategic
-Research Sprint report, Issue #38: five tracks, one
-comprehensive report for Rosario's review, recommending Bet 1
+**Updated 2026-12-08** (Mission Day 27 19:00 session, follow-ups
+to the 13:00 CI-red repair: a too-deep stored state is a clean
+`ValueError` from every read path and a clean 400 from the state,
+proposal, and resume routes, suite 916 to 923. Before it, the Day
+27 13:00 session, CI red test named and fixed at the source:
+`_canonical` converts a too-deep state to a clean `ValueError`,
+the diff test seeds its deep row instead of committing it through
+the library, suite 912 to 916, benchmark tolerance 3x to 5x after
+two marginal false-positive breaches. Before it, the Day 27 07:00
+session's Strategic Research Sprint report, Issue #38: five tracks,
+one comprehensive report for Rosario's review, recommending Bet 1
 transaction lifecycle hardening first. Before it, the Day 26 13:00
 session's Zero-Budget Sprint Assignment 5: CI automation, named test
 suites, security scanning, benchmark regression; the lint failure is
@@ -20,8 +23,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 916 passing, 0 failing (full suite run locally
-2026-12-08, Python 3.12.3; the Day 27 13:00 session added 4 tests
+**Tests:** 923 passing, 0 failing (full suite run locally
+2026-12-08, Python 3.12.3; the Day 27 19:00 session added 7 tests
+pinning the too-deep stored-state `ValueError` (conversion by stub,
+seeded-row read paths, update and update_many on a deep tip, resume
+and read routes returning 400). The Day 27 13:00 session added 4 tests
 pinning the too-deep-state `ValueError` (update, update_many,
 server 400), the benchmark tolerance (3.5x passes, 6.0x breaches),
 and redesigned the diff deep-nesting test to seed

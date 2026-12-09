@@ -209,6 +209,13 @@ each verdict names its test.
   body parser now returns 400 for a body nested too deeply, and
   the update route returns 400 when canonicalization hits the
   same limit; nothing is committed in either case.
+- Deeply nested stored states: a state committed on another
+  interpreter version can be too deep for this one to parse, and
+  the read paths raised a raw `RecursionError` while the state,
+  proposal, and resume routes returned 500. Stored-state parsing
+  now raises a clean `ValueError` (`_loads_state`), and those
+  routes return 400 in the app error shape; nothing is appended
+  by a failed resume.
 - Negative history limit: `GET /v1/history?limit=-5` returned
   the full log before the fix, because SQLite treats a negative
   LIMIT as unlimited. A negative limit is now 400.

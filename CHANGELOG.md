@@ -482,6 +482,22 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Deeply nested stored states are clean errors, not 500s (Mission
+  Day 27, 19:00 session, suite 916 to 923): a world file whose state
+  was committed on another interpreter version could hold a document
+  this interpreter cannot parse (the C parser trips between 5000 and
+  10000 levels on 3.12, below 1500 on 3.11). Reading it raised a raw
+  `RecursionError` from `state()`, `read()`, `proposal()`, `blame()`,
+  and `redact_field()`, and `GET /v1/state`, `GET /v1/proposals/{seq}`,
+  and `POST /v1/resume` all returned 500. A new `_loads_state`
+  helper converts the parser failure to `ValueError` at all seven
+  stored-state parse sites (including the current-tip parse in
+  `update()` and `update_many()`), and the three routes return 400
+  in the app error shape. `history()` never parsed state (metadata
+  columns only) and needed no fix. Seven new tests: the conversion
+  pinned by stub, seeded-row read paths that never raise a raw
+  `RecursionError`, and the resume route returning 400 with the
+  version unmoved.
 - Benchmark gate tolerance 3x to 5x (Mission Day 27, 13:00
   session, suite 915 to 916): the benchmark CI job failed twice
   in a row on `append_ms` (1.621/1.498 ms, then 1.501/1.667 ms

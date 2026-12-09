@@ -2388,3 +2388,16 @@ adversarial, security-scan, dependency-audit, csharp-verifier,
 frontend). CI fully green for the first time since Dec 3. The
 Pages deploy workflow still fails on every tip (Pages not
 enabled for the repo; Rosario's manual toggle).
+
+Day 27 19:00: deep-stored-state follow-ups to the 13:00 CI-red
+repair. Report landed, Issue #38 open with 0 comments, no review
+yet, so nothing from the report is built tonight. `_loads_state`
+converts a too-deep stored-state parse to a clean ValueError at
+all seven parse sites (state, read, update/update_many tip parses,
+proposal, blame, redact_field); the state, proposal, and resume
+routes return 400 instead of 500. history() and verify() were
+verified not to parse state and needed no fix. 7 new tests, suite
+916 to 923, ruff and mypy clean. Next: Rosario's review of the
+report (Issue #38), then the O1 implementation issue (receipt
+store, reconciliation, sagas) and the benchmark dataset design;
+watch the CI run on the new tip.
