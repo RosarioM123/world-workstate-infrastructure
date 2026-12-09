@@ -383,3 +383,121 @@ def test_update_many_rejects_too_deeply_nested_state(tmp_path):
     with pytest.raises(ValueError, match="nested too deeply"):
         w.update_many([{"n": 1}, _deep_dict(20000)])
     assert w.version == 0  # nothing appended
+
+
+def _seed_deep_committed_state(w, depth=20000):
+    """Seed a deeply nested COMMITTED row with a valid hash chain.
+
+    The library cannot commit a state this deep on every interpreter
+    (3.11 raises while canonicalizing 1500 levels; see the Day 27
+    13:00 log entry), so the row is written directly with a
+    hand-built canonical string: the scenario under test is a world
+    file whose deep state was committed elsewhere, for example on
+    another interpreter version. ``verify()`` still passes, so the
+    seeded chain is genuine, not a forgery.
+    """
+    from world.core import _row_hash, _utcnow
+
+    w.update({"n": 1})
+    deep_text = '{"a":' * depth + "{}" + "}" * depth
+    cx = sqlite3.connect(w.path)
+    try:
+        prev_hash = cx.execute("SELECT hash FROM versions WHERE seq = 1").fetchone()[0]
+        timestamp = _utcnow()
+        row_hash = _row_hash(
+            prev_hash=prev_hash,
+            seq=2,
+            timestamp=timestamp,
+            actor=None,
+            note="",
+            status="COMMITTED",
+            state_text=deep_text,
+        )
+        cx.execute(
+            "INSERT INTO versions(seq, timestamp, actor, note, state,"
+            " status, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (2, timestamp, None, "", deep_text, "COMMITTED", prev_hash, row_hash),
+        )
+        cx.commit()
+    finally:
+        cx.close()
+
+
+def test_loads_state_converts_recursion_error_to_value_error(tmp_path, monkeypatch):
+    # The parse ceiling differs per interpreter, so the conversion is
+    # pinned by stubbing json.loads to raise exactly what the C
+    # parser raises past its nesting limit (Day 27 19:00).
+    from world import core
+
+    def _too_deep(_text):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(core.json, "loads", _too_deep)
+    with pytest.raises(ValueError, match="nested too deeply to parse"):
+        core._loads_state("{}")
+
+
+def test_read_paths_never_raise_raw_recursion_error_on_deep_stored_state(tmp_path):
+    # A world file whose deep state was committed on another
+    # interpreter version must never surface a raw RecursionError
+    # from a read path (Day 27 19:00). Whether the read succeeds or
+    # fails cleanly is version-dependent (3.12 trips parsing 20000
+    # levels; the loads ceiling differs per interpreter), so the
+    # pinned guarantee is the same on every version: no raw
+    # RecursionError, and a clean failure names the cause.
+    w = make_world(tmp_path)
+    _seed_deep_committed_state(w)
+    assert w.verify() is True
+    for label, fn in [
+        ("state", lambda: w.state()),
+        ("read", lambda: w.read()),
+        ("proposal", lambda: w.proposal(2)),
+        ("blame", lambda: w.blame("a")),
+        ("redact_field", lambda: w.redact_field("nope", b"x" * 32)),
+    ]:
+        try:
+            result = fn()
+        except RecursionError:
+            pytest.fail(f"{label}() raised a raw RecursionError")
+        except ValueError as e:
+            assert "nested too deeply" in str(e), label
+        else:
+            assert result is not None, label
+    assert w.verify() is True
+
+
+def test_update_on_deep_current_tip_never_appends_half_state(tmp_path):
+    # update() parses the current tip before judging: on an
+    # interpreter that cannot parse the depth it must fail cleanly
+    # with nothing appended, and where it can parse it the shallow
+    # replacement commits normally. Either way no raw RecursionError
+    # and no half-appended row (Day 27 19:00).
+    w = make_world(tmp_path)
+    _seed_deep_committed_state(w)
+    try:
+        seq = w.update({"n": 2})
+    except RecursionError:
+        pytest.fail("update() raised a raw RecursionError")
+    except ValueError as e:
+        assert "nested too deeply" in str(e)
+        assert w.version == 2  # nothing appended
+    else:
+        assert seq == 3
+        assert w.state() == {"n": 2}
+    assert w.verify() is True
+
+
+def test_update_many_on_deep_current_tip_never_appends_half_state(tmp_path):
+    w = make_world(tmp_path)
+    _seed_deep_committed_state(w)
+    try:
+        seqs = w.update_many([{"n": 2}])
+    except RecursionError:
+        pytest.fail("update_many() raised a raw RecursionError")
+    except ValueError as e:
+        assert "nested too deeply" in str(e)
+        assert w.version == 2  # nothing appended
+    else:
+        assert seqs == [3]
+        assert w.state() == {"n": 2}
+    assert w.verify() is True

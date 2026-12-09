@@ -152,6 +152,24 @@ def _canonical(state: dict[str, Any]) -> str:
         raise ValueError("state nested too deeply to serialize") from e
 
 
+def _loads_state(text: str) -> dict[str, Any]:
+    """Parse a stored state: a too-deep row is a clean ValueError.
+
+    A world file whose state was committed on another interpreter
+    version can hold a document this interpreter cannot parse (the
+    C parser trips between 5000 and 10000 levels on 3.12, below
+    1500 on 3.11). That is a clean error naming the cause, never a
+    raw RecursionError escaping a read path (Day 27 19:00). Every
+    stored-state parse in this module goes through here.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError as e:
+        raise ValueError(
+            "stored state nested too deeply to parse on this interpreter"
+        ) from e
+
+
 _MISSING: Any = object()  # sentinel: path absent (distinct from JSON null)
 
 
@@ -476,7 +494,7 @@ class World:
                             " version history; use proposal() to audit it"
                         )
                     raise KeyError(f"unknown version: {version}")
-            return json.loads(row["state"]) if row is not None else {}
+            return _loads_state(row["state"]) if row is not None else {}
 
     def read(self) -> tuple[dict[str, Any], int]:
         """Return ``(document, version)`` atomically.
@@ -492,7 +510,7 @@ class World:
             row = self._latest_committed(cx)
             if row is None:
                 return {}, 0
-            return json.loads(row["state"]), int(row["seq"])
+            return _loads_state(row["state"]), int(row["seq"])
 
     def update(
         self,
@@ -535,7 +553,7 @@ class World:
         with closing(self._connect()) as cx:
             cur = self._latest_committed(cx)
             cur_seq = int(cur["seq"]) if cur is not None else 0
-            old: dict[str, Any] = json.loads(cur["state"]) if cur is not None else {}
+            old: dict[str, Any] = _loads_state(cur["state"]) if cur is not None else {}
             if expected_version is not None and expected_version != cur_seq:
                 raise ConflictError(
                     f"expected version {expected_version}, current is {cur_seq}"
@@ -659,7 +677,7 @@ class World:
             try:
                 cur = self._latest_committed(cx)
                 old: dict[str, Any] = (
-                    json.loads(cur["state"]) if cur is not None else {}
+                    _loads_state(cur["state"]) if cur is not None else {}
                 )
                 for (state, state_text), key in zip(validated, keys):
                     violation: InvariantViolation | None = None
@@ -914,7 +932,7 @@ class World:
             if row is None:
                 raise KeyError(f"unknown version: {seq}")
             out = dict(row)
-            out["state"] = json.loads(out["state"])
+            out["state"] = _loads_state(out["state"])
             return out
 
     def history(self, limit: int | None = None) -> list[dict[str, Any]]:
@@ -987,7 +1005,7 @@ class World:
             newer: sqlite3.Row | None = None
             newer_val: Any = None
             for r in rows:
-                val = _get_path(json.loads(r["state"]), path)
+                val = _get_path(_loads_state(r["state"]), path)
                 if newer is not None and newer_val != val:
                     return self._blame_hit(path, newer, val, newer_val)
                 newer, newer_val = r, val
@@ -1681,7 +1699,7 @@ class World:
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
             for r in rows:
-                value = _get_path(json.loads(r["state"]), field)
+                value = _get_path(_loads_state(r["state"]), field)
                 if _fieldcrypto.is_envelope(value):
                     hits.append(int(r["seq"]))
         receipts: list[dict[str, Any]] = []

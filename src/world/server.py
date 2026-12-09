@@ -322,6 +322,10 @@ def create_app(
                     status_code=404,
                     content={"error": "not_found", "detail": str(e)},
                 )
+            except ValueError as e:
+                # A stored state too deep for this interpreter is a
+                # clean client error, not a 500 (Day 27 19:00).
+                return _bad_request(str(e))
             except InvariantViolation as e:
                 return JSONResponse(
                     status_code=422,
@@ -346,6 +350,9 @@ def create_app(
             return JSONResponse(
                 status_code=404, content={"error": "not_found", "detail": str(e)}
             )
+        except ValueError as e:
+            # Same too-deep stored state as the checkpoint branch.
+            return _bad_request(str(e))
         return JSONResponse(status_code=200, content={"version": seq, "state": state})
 
     @app.post("/v1/update")
@@ -456,6 +463,16 @@ def create_app(
             return JSONResponse(
                 status_code=404, content={"error": "not_found", "detail": str(e)}
             )
+        except RecursionError:
+            # Resume reads the checkpoint state and re-commits it, so
+            # a too-deep stored state reaches here the same way it
+            # reaches post_update (Day 27 19:00).
+            return _bad_request("state is nested too deeply")
+        except ValueError as e:
+            # _loads_state reports a too-deep stored state as
+            # ValueError, and _canonical reports the re-commit the
+            # same way; both are client errors, not 500s.
+            return _bad_request(str(e))
         except ConflictError as e:
             return JSONResponse(
                 status_code=409, content={"error": "conflict", "detail": str(e)}
@@ -493,6 +510,10 @@ def create_app(
             return JSONResponse(
                 status_code=404, content={"error": "not_found", "detail": str(e)}
             )
+        except ValueError as e:
+            # A stored state too deep for this interpreter is a clean
+            # client error, not a 500 (Day 27 19:00).
+            return _bad_request(str(e))
         return JSONResponse(status_code=200, content={"proposal": proposal})
 
     @app.get("/v1/checkpoints")

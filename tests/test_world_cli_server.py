@@ -312,6 +312,96 @@ def test_server_update_too_deeply_nested_state_is_400(store, monkeypatch):
     assert c.get("/v1/state").json()["state"] == {}
 
 
+def _seed_deep_world(store, depth=20000):
+    """Seed a world whose tip is a deeply nested COMMITTED row.
+
+    The row is written directly with a hand-built canonical string
+    (see _seed_deep_committed_state in test_world_cli_abuse.py):
+    the scenario is a world file whose deep state was committed on
+    another interpreter version. Returns the World handle.
+    """
+    from world.core import _row_hash, _utcnow
+
+    w = World("srv", dir=store)
+    w.update({"n": 1})
+    deep_text = '{"a":' * depth + "{}" + "}" * depth
+    cx = sqlite3.connect(w.path)
+    try:
+        prev_hash = cx.execute("SELECT hash FROM versions WHERE seq = 1").fetchone()[0]
+        timestamp = _utcnow()
+        row_hash = _row_hash(
+            prev_hash=prev_hash,
+            seq=2,
+            timestamp=timestamp,
+            actor=None,
+            note="",
+            status="COMMITTED",
+            state_text=deep_text,
+        )
+        cx.execute(
+            "INSERT INTO versions(seq, timestamp, actor, note, state,"
+            " status, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (2, timestamp, None, "", deep_text, "COMMITTED", prev_hash, row_hash),
+        )
+        cx.commit()
+    finally:
+        cx.close()
+    return w
+
+
+def test_server_resume_deep_checkpoint_is_400(store):
+    # Resuming a checkpoint whose stored state is too deep for this
+    # interpreter must be a clean 400, not a 500 (Day 27 19:00).
+    # The 400 holds on every version: where the read trips, state()
+    # raises ValueError; where the read succeeds, the write side
+    # trips in _canonical at 20000 levels (proven by the green 3.13
+    # CI run on the existing update tests).
+    w = _seed_deep_world(store)
+    assert w.checkpoint("cp") == 2
+    c = make_client(store, allow_unauthenticated_writes=True)
+    r = c.post("/v1/resume", json={"name": "cp"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert "nested too deeply" in r.json()["detail"]
+    assert World("srv", dir=store).version == 2  # nothing appended
+
+
+def test_server_get_state_deep_world_is_400(store, monkeypatch):
+    # A stored state too deep for this interpreter must be a clean
+    # 400 on the read routes, not a 500 (Day 27 19:00). The depth
+    # that trips the parser differs per interpreter, so state() is
+    # stubbed to raise exactly what _loads_state raises.
+    from world import core
+
+    c = make_client(store, allow_unauthenticated_writes=True)
+    c.post("/v1/update", json={"state": {"n": 1}})
+
+    def _too_deep(*args, **kwargs):
+        raise ValueError("stored state nested too deeply to parse on this interpreter")
+
+    monkeypatch.setattr(core.World, "state", _too_deep)
+    r = c.get("/v1/state")
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert "nested too deeply" in r.json()["detail"]
+
+
+def test_server_get_proposal_deep_world_is_400(store, monkeypatch):
+    from world import core
+
+    c = make_client(store, allow_unauthenticated_writes=True)
+    c.post("/v1/update", json={"state": {"n": 1}})
+
+    def _too_deep(*args, **kwargs):
+        raise ValueError("stored state nested too deeply to parse on this interpreter")
+
+    monkeypatch.setattr(core.World, "proposal", _too_deep)
+    r = c.get("/v1/proposals/1")
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert "nested too deeply" in r.json()["detail"]
+
+
 def test_server_conflict_checkpoint_resume(store):
     c = make_client(store, allow_unauthenticated_writes=True)
     c.post("/v1/update", json={"state": {"n": 1}})
