@@ -3,7 +3,10 @@
 import pytest
 
 from world import InvariantViolation
+from world.core import World
 from world.invariants import (
+    _resolve,
+    _walk_leaves,
     finite_numbers,
     immutable_fields,
     monotonic,
@@ -163,3 +166,142 @@ def test_type_stable_ignores_removed_and_unset():
 def test_type_stable_no_paths_checks_all_leaves():
     with pytest.raises(InvariantViolation):
         type_stable()({"x": {"y": 1}}, {"x": {"y": "one"}})
+
+
+# Day 28: invariant judgment must not recurse per document level.
+# A state nested past the interpreter recursion limit (about 1000
+# frames) is still storable and parseable (json handles about 5000
+# levels on 3.12), so the judgment walk has to be iterative: a raw
+# RecursionError out of World.update is a crash, not a verdict.
+#
+# Test-design note: a raw RecursionError from a 1000-frame-deep
+# generator chain must never escape a test body. pytest's
+# recursionindex() compares every traceback frame's f_locals against
+# all earlier ones, and each locals dict here holds a 5000-deep
+# document, so formatting that traceback spins for minutes. Every
+# deep test below therefore catches RecursionError, records a flag,
+# and fails with a short message outside the except block, so the
+# failure traceback stays one frame deep.
+
+
+def _deep_dict(depth: int, leaf: object = 1) -> dict:
+    doc: dict = {"leaf": leaf}
+    for _ in range(depth):
+        doc = {"a": doc}
+    return doc
+
+
+def _run_without_raw_recursion(fn):
+    """Run fn(); return (result, None), or (None, "recursed")."""
+    try:
+        return fn(), None
+    except RecursionError:
+        return None, "recursed"
+
+
+def test_walk_leaves_deep_state_no_recursion():
+    doc = _deep_dict(5000)
+    path = ".".join(["a"] * 5000 + ["leaf"])
+    result, problem = _run_without_raw_recursion(lambda: list(_walk_leaves(doc)))
+    assert problem is None, "judgment walk raised a raw RecursionError"
+    assert result == [(path, 1)]
+
+
+def test_walk_leaves_order_preserved():
+    doc = {"b": [1, {"c": 2}], "a": 3, "d": {"e": [True, None]}}
+    assert list(_walk_leaves(doc)) == [
+        ("b.0", 1),
+        ("b.1.c", 2),
+        ("a", 3),
+        ("d.e.0", True),
+        ("d.e.1", None),
+    ]
+    assert list(_walk_leaves({})) == []
+    assert list(_walk_leaves(7)) == [("", 7)]
+
+
+def test_resolve_deep_pattern_no_recursion():
+    doc = _deep_dict(5000)
+    parts = ["a"] * 5000 + ["leaf"]
+    result, problem = _run_without_raw_recursion(lambda: list(_resolve(doc, parts, "")))
+    assert problem is None, "pattern resolution raised a raw RecursionError"
+    assert result == [(".".join(parts), 1)]
+
+
+def test_resolve_order_preserved():
+    doc = {"totals": {"q1": 10, "q2": -3}, "other": 1}
+    assert list(_resolve(doc, ["totals", "*"], "")) == [
+        ("totals.q1", 10),
+        ("totals.q2", -3),
+    ]
+    assert list(_resolve(doc, ["totals", "q2"], "")) == [("totals.q2", -3)]
+    assert list(_resolve(doc, ["missing"], "")) == []
+    assert list(_resolve({"items": [{"qty": 4}]}, ["items", "0", "qty"], "")) == [
+        ("items.0.qty", 4)
+    ]
+
+
+def test_no_negative_deep_state_judged_not_crashed():
+    _, problem = _run_without_raw_recursion(lambda: no_negative()({}, _deep_dict(5000)))
+    assert problem is None, "no_negative raised a raw RecursionError"
+    with pytest.raises(InvariantViolation, match="no_negative"):
+        no_negative()({}, _deep_dict(5000, leaf=-1))
+
+
+def test_finite_numbers_deep_state_judged_not_crashed():
+    _, problem = _run_without_raw_recursion(
+        lambda: finite_numbers()({}, _deep_dict(5000))
+    )
+    assert problem is None, "finite_numbers raised a raw RecursionError"
+    with pytest.raises(InvariantViolation, match="finite_numbers"):
+        finite_numbers()({}, _deep_dict(5000, leaf=float("inf")))
+
+
+def test_update_deep_state_never_raw_recursion_error(tmp_path):
+    # End to end through World.update. Version-tolerant on purpose:
+    # on 3.11 _canonical trips first (below 1500 levels), so the
+    # update is a clean ValueError there; on 3.12 it commits. What
+    # must never happen on any version is a raw RecursionError.
+    w = World("deep", dir=str(tmp_path), invariants=[no_negative()])
+    outcome = None
+    try:
+        seq = w.update(_deep_dict(1200))
+    except ValueError as e:
+        assert "too deeply" in str(e)
+    except RecursionError:
+        outcome = "recursed"
+    else:
+        assert seq == 1
+        assert w.version == 1
+    assert outcome is None, "raw RecursionError escaped World.update"
+
+
+def test_update_deep_negative_leaf_rejected_cleanly(tmp_path):
+    w = World("deep-neg", dir=str(tmp_path), invariants=[no_negative()])
+    outcome = None
+    try:
+        w.update(_deep_dict(1200, leaf=-1))
+    except InvariantViolation as e:
+        assert "no_negative" in e.reason
+        assert e.seq is not None  # the rejection is recorded
+    except ValueError as e:
+        assert "too deeply" in str(e)  # 3.11: _canonical trips first
+    except RecursionError:
+        outcome = "recursed"
+    else:
+        outcome = "committed"
+    assert outcome is None, f"deep negative leaf was not rejected ({outcome})"
+
+
+def test_update_many_deep_states_never_raw_recursion_error(tmp_path):
+    w = World("deep-many", dir=str(tmp_path), invariants=[no_negative()])
+    outcome = None
+    try:
+        seqs = w.update_many([_deep_dict(1200), _deep_dict(1200)])
+    except ValueError as e:
+        assert "too deeply" in str(e)
+    except RecursionError:
+        outcome = "recursed"
+    else:
+        assert seqs == [1, 2]
+    assert outcome is None, "raw RecursionError escaped World.update_many"

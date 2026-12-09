@@ -30,37 +30,60 @@ __all__ = [
 
 
 def _resolve(doc: Any, parts: list[str], prefix: str) -> Iterator[tuple[str, Any]]:
-    """Yield (dotted_path, value) for a path pattern over ``doc``."""
-    if not parts:
-        yield prefix, doc
-        return
-    head, rest = parts[0], parts[1:]
-    if head == "*":
-        children: Any = ()
-        if isinstance(doc, dict):
-            children = doc.items()
-        elif isinstance(doc, list):
-            children = enumerate(doc)
-        for key, value in children:
-            child = f"{prefix}.{key}" if prefix else str(key)
-            yield from _resolve(value, rest, child)
-    elif isinstance(doc, dict) and head in doc:
-        child = f"{prefix}.{head}" if prefix else head
-        yield from _resolve(doc[head], rest, child)
-    elif isinstance(doc, list) and head.isdigit() and int(head) < len(doc):
-        child = f"{prefix}.{head}" if prefix else head
-        yield from _resolve(doc[int(head)], rest, child)
+    """Yield (dotted_path, value) for a path pattern over ``doc``.
+
+    Iterative (explicit stack, Day 28): the recursive form consumed
+    one Python frame per pattern part, so a pattern with thousands of
+    parts tripped the recursion limit. Yield order is unchanged:
+    depth-first, dict insertion order, list order.
+    """
+    stack: list[tuple[Any, int, str]] = [(doc, 0, prefix)]
+    while stack:
+        node, index, pfx = stack.pop()
+        if index == len(parts):
+            yield pfx, node
+            continue
+        head = parts[index]
+        if head == "*":
+            if isinstance(node, dict):
+                children: Any = list(node.items())
+            elif isinstance(node, list):
+                children = list(enumerate(node))
+            else:
+                children = []
+            for key, value in reversed(children):
+                child = f"{pfx}.{key}" if pfx else str(key)
+                stack.append((value, index + 1, child))
+        elif isinstance(node, dict) and head in node:
+            child = f"{pfx}.{head}" if pfx else head
+            stack.append((node[head], index + 1, child))
+        elif isinstance(node, list) and head.isdigit() and int(head) < len(node):
+            child = f"{pfx}.{head}" if pfx else head
+            stack.append((node[int(head)], index + 1, child))
 
 
 def _walk_leaves(doc: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
-    if isinstance(doc, dict):
-        for key, value in doc.items():
-            yield from _walk_leaves(value, f"{prefix}.{key}" if prefix else str(key))
-    elif isinstance(doc, list):
-        for i, value in enumerate(doc):
-            yield from _walk_leaves(value, f"{prefix}.{i}" if prefix else str(i))
-    else:
-        yield prefix, doc
+    """Yield (dotted_path, value) for every leaf in ``doc``.
+
+    Iterative (explicit stack, Day 28): the recursive form consumed
+    one Python frame per document level, so judging a state nested
+    past the recursion limit raised a raw RecursionError even though
+    the state itself parses and stores fine. Yield order is
+    unchanged: depth-first, dict insertion order, list order.
+    """
+    stack: list[tuple[Any, str]] = [(doc, prefix)]
+    while stack:
+        node, pfx = stack.pop()
+        if isinstance(node, dict):
+            for key in reversed(list(node.keys())):
+                child = f"{pfx}.{key}" if pfx else str(key)
+                stack.append((node[key], child))
+        elif isinstance(node, list):
+            for i in reversed(range(len(node))):
+                child = f"{pfx}.{i}" if pfx else str(i)
+                stack.append((node[i], child))
+        else:
+            yield pfx, node
 
 
 def _targets(new: dict[str, Any], paths: tuple[str, ...]) -> Iterator[tuple[str, Any]]:
