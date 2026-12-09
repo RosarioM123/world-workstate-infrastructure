@@ -482,6 +482,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Field encryption works on deep states (Mission Day 28, 13:00
+  session, suite 932 to 940): a 1200-deep state commits through
+  `World.update`, but `encrypt_fields` and `decrypt_fields` raised a
+  raw `RecursionError` (`copy.deepcopy` in both methods, plus the
+  recursive inner walk in `decrypt_fields`). A new iterative
+  `_deepcopy_state` helper in `src/world/core.py` copies dict/list
+  structure with an explicit stack and an id-keyed memo (shared
+  references keep their identity, cycles copy without recursion),
+  and the decrypt walk is iterative with the exact traversal order
+  preserved (depth-first, dict insertion order, list order), so
+  which field's error surfaces first is unchanged. Eight new tests,
+  including 1200-deep encrypt/decrypt roundtrips, an order pin, and
+  the copy guarantees. Fixed edge found while rewriting the walk:
+  the old walk checked envelopes only on dict values, so an
+  envelope sitting directly in a list was silently left encrypted;
+  the iterative walk decrypts it, so encrypt/decrypt roundtrips at
+  any path. Measured: `_deepcopy_state` takes about 0.66 ms at 1200
+  levels and 2.89 ms at 5000 (linear); a 1200-deep encrypt/decrypt
+  roundtrip takes about 1 ms / 3 ms.
 - Invariant judgment is iterative, not recursive (Mission Day 28,
   07:00 session, suite 923 to 932): judging a state nested past the
   interpreter recursion limit (about 1000 frames) raised a raw

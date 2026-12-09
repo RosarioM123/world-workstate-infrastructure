@@ -4,7 +4,12 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-09** (Mission Day 28 07:00 session, follow-up
+**Updated 2026-12-09** (Mission Day 28 13:00 session, follow-up
+to the 07:00 session: field encryption works on deep states, so
+`encrypt_fields` and `decrypt_fields` no longer raise a raw
+`RecursionError` on a storable 1200-deep state (iterative deep copy
+and iterative decrypt walk, traversal order preserved), suite 932
+to 940. Before it, the Day 28 07:00 session, follow-up
 to the Day 27 CI-red repair: invariant judgment is iterative, so
 a parseable deep state is judged instead of crashing with a raw
 `RecursionError`, suite 923 to 932. Before it, the Day 27 19:00
@@ -27,8 +32,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 932 passing, 0 failing (full suite run locally
-2026-12-09, Python 3.12.3; the Day 28 07:00 session added 9 tests
+**Tests:** 940 passing, 0 failing (full suite run locally
+2026-12-09, Python 3.12.3; the Day 28 13:00 session added 8 tests
+pinning field encryption on deep states (1200-deep encrypt/decrypt
+roundtrips, error-order preservation, the iterative deep copy,
+a bare list-element envelope roundtrip). The Day 28 07:00 session added 9 tests
 pinning iterative invariant judgment (deep `_walk_leaves` and
 `_resolve`, order preservation, end-to-end `update` and
 `update_many` on deep states). The Day 27 19:00 session added 7 tests

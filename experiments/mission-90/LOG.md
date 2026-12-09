@@ -2430,3 +2430,28 @@ stay clean ValueErrors by design. Next: Rosario's review of the
 report (Issue #38), then the O1 implementation issue (receipt
 store, reconciliation, sagas) and the benchmark dataset design;
 watch the CI run on the new tip.
+
+Day 28 13:00: field encryption on deep states, the recorded Day 28
+07:00 follow-up (decrypt_fields kept its recursive walk). CI run
+48300349756 on f6f743e completed SUCCESS, all 11 jobs green, third
+consecutive green tip. Issue #38 still open with 0 comments, no
+review yet, so nothing from the report is built. Probed live:
+encrypt_fields and decrypt_fields on a 1200-deep state both raised
+a raw RecursionError, while the same state commits through
+World.update. Two recursion sites: copy.deepcopy(state) in both
+methods and the inner walk in decrypt_fields. New iterative
+_deepcopy_state helper (explicit stack, id-keyed memo: shared
+identity preserved, cycles handled) and an iterative decrypt walk
+with the exact traversal order preserved. 8 new tests: 1200-deep
+roundtrips, error-order pin, copy guarantees, version-tolerant
+update_encrypted. Fixed edge found in the rewrite: the old walk
+checked envelopes only on dict values, so a bare list-element
+envelope was silently left encrypted; the iterative walk decrypts
+it. Suite 932 to 940, ruff and mypy clean. Performance:
+_deepcopy_state about 0.66 ms at 1200 levels and 2.89 ms at 5000
+(linear); 1200-deep encrypt/decrypt roundtrip about 1 ms / 3 ms.
+Known edges not fixed: user-supplied custom invariants can still
+raise RecursionError; _canonical/_loads_state ceilings stay clean
+ValueErrors by design. Next: Rosario's review of the report
+(Issue #38), then the O1 implementation issue and the benchmark
+dataset design; watch the CI run on the new tip.
