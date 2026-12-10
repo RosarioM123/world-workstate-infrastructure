@@ -2487,3 +2487,29 @@ with 0 comments, no review yet, so nothing from the report is
 built. Next: watch the CI run on the new tip; Rosario's review of
 the report (Issue #38), then the O1 implementation issue and the
 benchmark dataset design.
+
+## Day 29 - 2026-12-10 07:00 (CLI diff and import on deep states)
+
+Baseline 942 passed, clean tree, Issue #38 still open with 0
+comments, so nothing from the report is built. Gap probed live:
+a 1200-deep state commits and reads back, but the two recursive
+walks left in src/world/cli.py tripped on it. `world diff`
+between two committed 1200-deep versions exited 1 ("input nested
+too deeply") for a state WORLD accepted, and `world import` of
+an export holding a 1200-deep version exited 1 the same way
+after w.update had already imported the version, so a partial
+import was reported as a failure and later rows and field-key
+storage were never reached. Fix: _diff_values and
+_envelope_key_ids walk with an explicit stack, children pushed
+in reverse so visit order is exactly the recursive order (sorted
+keys depth-first for diff, dict insertion order for the envelope
+scan). Fixed edge: the envelope scan checked dict values only,
+so an envelope sitting directly in a list was silently missed
+on import; the iterative scan checks every child. 4 new tests
+(deep diff, diff order, deep export/import round trip, envelope
+order and paths including the top-level-list dot-path quirk).
+Suite 942 to 946, ruff and mypy clean. Measured: diff about
+1.59 ms at 1200 levels and 7.33 ms at 5000; envelope scan about
+0.98 ms and 4.60 ms (linear). Next: Rosario's review of the
+report (Issue #38), then the O1 implementation issue and the
+benchmark dataset design.

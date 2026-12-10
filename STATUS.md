@@ -4,7 +4,13 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-09** (Mission Day 28 19:00 session: the CI
+**Updated 2026-12-10** (Mission Day 29 07:00 session: CLI diff
+and import work on deep states, so `world diff` walks a committed
+1200-deep state instead of exiting 1, and `world import` no longer
+reports a partial import as a failure when the envelope scan trips
+after the version landed; the envelope scan also finds envelopes
+sitting directly in a list, which it silently missed before, suite
+942 to 946. Before it, the Day 28 19:00 session: the CI
 red-test failure is finally named from the job log, and it is a
 test-only `==` recursion on 3.11, fixed with an iterative deep
 comparison in the encryption tests, suite 940 to 942. Before it,
@@ -36,8 +42,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 942 passing, 0 failing (full suite run locally
-2026-12-09, Python 3.12.3; the Day 28 19:00 session added 2 tests
+**Tests:** 946 passing, 0 failing (full suite run locally
+2026-12-10, Python 3.12.3; the Day 29 07:00 session added 4 tests
+pinning CLI diff and import on deep states (1200-deep diff and
+export/import round trip, diff order, envelope scan order and
+paths). The Day 28 19:00 session added 2 tests
 pinning the iterative deep-equality helper used by the deep-state
 encryption tests (1200-deep equal and unequal, 20000-deep,
 shallow cases, cycles). The Day 28 13:00 session added 8 tests

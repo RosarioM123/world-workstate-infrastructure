@@ -482,6 +482,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- CLI diff and import work on deep states (Mission Day 29,
+  07:00 session, suite 942 to 946): a 1200-deep state commits and
+  reads back, but the two recursive walks left in
+  `src/world/cli.py` still tripped on it. `world diff` between two
+  committed 1200-deep versions exited 1 with "input nested too
+  deeply" for a state WORLD accepted, and `world import` of an
+  export holding a 1200-deep version exited 1 the same way after
+  the version was already imported, so a partial import was
+  reported as a failure and later rows and field-key storage were
+  never reached. `_diff_values` and `_envelope_key_ids` now walk
+  with an explicit stack, children pushed in reverse so visit
+  order (sorted keys, depth-first, list indices; dict insertion
+  order for the envelope scan) is exactly the recursive order.
+  Fixed edge found while rewriting: the envelope scan checked
+  dict values only, so an envelope sitting directly in a list was
+  silently missed on import (its key never remapped, no warning);
+  the iterative scan checks every child and finds it. Four new
+  tests pin the deep diff, diff order, the deep export/import
+  round trip, and envelope order and paths.
 - Deep-state encryption tests no longer trip on Python 3.11
   (Mission Day 28, 19:00 session, suite 940 to 942): CI run
   48372899209 on the 13:00 tip failed test (3.11) with 3 failed,
