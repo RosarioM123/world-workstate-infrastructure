@@ -828,3 +828,77 @@ def test_cli_list_empty_dir(store, capsys):
     # Prompt 7: `world list` on an empty storage dir prints [].
     assert cli(store, "list") == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def _deep_state(depth, leaf):
+    doc = {"v": leaf}
+    for _ in range(depth):
+        doc = {"a": doc}
+    return doc
+
+
+def test_cli_diff_deep_state(store, capsys):
+    # Day 29: a 1200-deep state commits and reads back, but the
+    # recursive _diff_values tripped on it, so `world diff` exited 1
+    # for a state WORLD accepted. No deep == here (Day 28 finding):
+    # compare the path and scalars only.
+    _update(store, "d", _deep_state(1200, 1))
+    _update(store, "d", _deep_state(1200, 2))
+    assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 0
+    changes = json.loads(capsys.readouterr().out)
+    assert len(changes) == 1
+    assert changes[0]["path"] == ".".join(["a"] * 1200 + ["v"])
+    assert changes[0]["change"] == "modified"
+    assert changes[0]["old"] == 1
+    assert changes[0]["new"] == 2
+
+
+def test_cli_diff_order_preserved(store, capsys):
+    # Day 29: the iterative walk must emit changes in the recursive
+    # order: sorted dict keys, depth-first, list indices in order.
+    _update(store, "d", {"b": {"x": 1, "y": 1}, "a": [1, 2], "c": 1})
+    _update(store, "d", {"b": {"x": 9, "y": 1}, "a": [1, 9, 9], "d": 1})
+    assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 0
+    changes = json.loads(capsys.readouterr().out)
+    assert [c["path"] for c in changes] == ["a.1", "a.2", "b.x", "c", "d"]
+    assert [c["change"] for c in changes] == [
+        "modified",
+        "added",
+        "modified",
+        "removed",
+        "added",
+    ]
+
+
+def test_cli_export_import_deep_state(store, tmp_path, capsys):
+    # Day 29: import of a 1200-deep version used to exit 1 from the
+    # recursive envelope scan AFTER w.update had already imported
+    # the version: a partial import reported as a failure.
+    _update(store, "src", _deep_state(1200, 1))
+    dump = tmp_path / "dump.jsonl"
+    assert cli(store, "export", "src", "--file", str(dump)) == 0
+    capsys.readouterr()
+    other = tmp_path / "other-store"
+    assert main(["--dir", str(other), "import", "src", "--file", str(dump)]) == 0
+    assert "imported 1 versions" in capsys.readouterr().out
+    assert World("src", dir=str(other)).version == 1
+
+
+def test_envelope_key_ids_order_and_paths():
+    # Day 29: order pinning for the iterative envelope scan,
+    # including the pre-existing top-level-list path quirk (the
+    # prefix starts empty, so list paths start with a dot).
+    from world.cli import _envelope_key_ids
+    from world.fieldcrypto import is_envelope
+
+    env1 = {"__enc": "world-enc-v1", "key_id": "k1"}
+    env2 = {"__enc": "world-enc-v1", "key_id": "k2"}
+    assert is_envelope(env1) and is_envelope(env2)
+    state = {"z": [env1, {"inner": env2}], "a": env2}
+    assert _envelope_key_ids(state) == [
+        ("z.0", "k1"),
+        ("z.1.inner", "k2"),
+        ("a", "k2"),
+    ]
+    assert _envelope_key_ids([env1]) == [(".0", "k1")]
+    assert _envelope_key_ids(_deep_state(1200, 1)) == []

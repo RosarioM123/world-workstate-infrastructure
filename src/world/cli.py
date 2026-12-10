@@ -269,34 +269,83 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _diff_values(old: Any, new: Any, prefix: str, out: list[dict[str, Any]]) -> None:
-    if isinstance(old, dict) and isinstance(new, dict):
-        for key in sorted(set(old) | set(new)):
-            path = f"{prefix}.{key}" if prefix else str(key)
-            if key not in old:
-                out.append(
-                    {"path": path, "change": "added", "old": None, "new": new[key]}
-                )
-            elif key not in new:
-                out.append(
-                    {"path": path, "change": "removed", "old": old[key], "new": None}
-                )
-            else:
-                _diff_values(old[key], new[key], path, out)
-    elif isinstance(old, list) and isinstance(new, list):
-        for i in range(max(len(old), len(new))):
-            path = f"{prefix}.{i}" if prefix else str(i)
-            if i >= len(old):
-                out.append(
-                    {"path": path, "change": "added", "old": None, "new": new[i]}
-                )
-            elif i >= len(new):
-                out.append(
-                    {"path": path, "change": "removed", "old": old[i], "new": None}
-                )
-            else:
-                _diff_values(old[i], new[i], path, out)
-    elif old != new:
-        out.append({"path": prefix, "change": "modified", "old": old, "new": new})
+    # Explicit stack, not recursion: a storable state can nest past
+    # the interpreter recursion limit (Day 29), and `world diff`
+    # must still walk it. Items are ("pair", old, new, path) to
+    # compare or ("emit", record) for an added or removed key,
+    # which is a leaf. Children are pushed in reverse order so
+    # popping visits depth-first, in sorted-key and list-index
+    # order, exactly the order the recursive walk emitted changes.
+    stack: list[tuple[Any, ...]] = [("pair", old, new, prefix)]
+    while stack:
+        item = stack.pop()
+        if item[0] == "emit":
+            out.append(item[1])
+            continue
+        _, old, new, prefix = item
+        children: list[tuple[Any, ...]] = []
+        if isinstance(old, dict) and isinstance(new, dict):
+            for key in sorted(set(old) | set(new)):
+                path = f"{prefix}.{key}" if prefix else str(key)
+                if key not in old:
+                    children.append(
+                        (
+                            "emit",
+                            {
+                                "path": path,
+                                "change": "added",
+                                "old": None,
+                                "new": new[key],
+                            },
+                        )
+                    )
+                elif key not in new:
+                    children.append(
+                        (
+                            "emit",
+                            {
+                                "path": path,
+                                "change": "removed",
+                                "old": old[key],
+                                "new": None,
+                            },
+                        )
+                    )
+                else:
+                    children.append(("pair", old[key], new[key], path))
+            stack.extend(reversed(children))
+        elif isinstance(old, list) and isinstance(new, list):
+            for i in range(max(len(old), len(new))):
+                path = f"{prefix}.{i}" if prefix else str(i)
+                if i >= len(old):
+                    children.append(
+                        (
+                            "emit",
+                            {
+                                "path": path,
+                                "change": "added",
+                                "old": None,
+                                "new": new[i],
+                            },
+                        )
+                    )
+                elif i >= len(new):
+                    children.append(
+                        (
+                            "emit",
+                            {
+                                "path": path,
+                                "change": "removed",
+                                "old": old[i],
+                                "new": None,
+                            },
+                        )
+                    )
+                else:
+                    children.append(("pair", old[i], new[i], path))
+            stack.extend(reversed(children))
+        elif old != new:
+            out.append({"path": prefix, "change": "modified", "old": old, "new": new})
 
 
 def cmd_blame(args: argparse.Namespace) -> int:
@@ -334,17 +383,39 @@ def _envelope_key_ids(state: Any, prefix: str = "") -> list[tuple[str, str]]:
     Paths use the same dot notation as :meth:`World.decrypt_fields`
     (numeric parts for list indices).
     """
+    # Explicit stack, not recursion: a storable state can nest past
+    # the interpreter recursion limit (Day 29), and the import
+    # envelope scan runs after the version is already imported, so
+    # tripping here reported a partial import as a failure. Items
+    # are ("node", value, path) to walk or ("found", key_id, path)
+    # for an envelope, which is a leaf. Children are pushed in
+    # reverse order so popping visits depth-first, in dict
+    # insertion order and list order, exactly the order the
+    # recursive walk found envelopes. The envelope check runs on
+    # every child before descending, so an envelope sitting
+    # directly in a list is found too; the recursive walk checked
+    # dict values only and silently missed those.
     found: list[tuple[str, str]] = []
-    if isinstance(state, dict):
-        for key, value in state.items():
-            path = f"{prefix}.{key}" if prefix else str(key)
+    stack: list[tuple[str, Any, str]] = [("node", state, prefix)]
+    while stack:
+        kind, node, path = stack.pop()
+        if kind == "found":
+            found.append((path, node))
+            continue
+        if isinstance(node, dict):
+            items = [
+                (value, f"{path}.{key}" if path else str(key))
+                for key, value in node.items()
+            ]
+        elif isinstance(node, list):
+            items = [(value, f"{path}.{i}") for i, value in enumerate(node)]
+        else:
+            items = []
+        for value, child_path in reversed(items):
             if _fieldcrypto.is_envelope(value):
-                found.append((path, str(value.get("key_id", ""))))
+                stack.append(("found", str(value.get("key_id", "")), child_path))
             else:
-                found.extend(_envelope_key_ids(value, path))
-    elif isinstance(state, list):
-        for i, value in enumerate(state):
-            found.extend(_envelope_key_ids(value, f"{prefix}.{i}"))
+                stack.append(("node", value, child_path))
     return found
 
 
