@@ -16,11 +16,10 @@ merged items. Retries are bounded; exhaustion raises ``ConflictError``.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 from typing import Any
 
-from ..core import ConflictError, World
+from ..core import ConflictError, World, _deepcopy_state
 
 __all__ = ["import_transcript"]
 
@@ -40,7 +39,7 @@ _MAX_ATTEMPTS = 10
 
 def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
     """Return a copy of *state* with the parsed *items* appended."""
-    merged = copy.deepcopy(state)
+    merged = _deepcopy_state(state)
     bucket = merged.get("transcript")
     if not isinstance(bucket, dict):
         bucket = {}

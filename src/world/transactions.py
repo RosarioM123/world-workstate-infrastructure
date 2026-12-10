@@ -48,11 +48,10 @@ Guarantees and limits, stated plainly:
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Callable
 from typing import Any
 
-from .core import ConflictError, World
+from .core import ConflictError, World, _deepcopy_state
 
 TX_KEY = "transactions"
 
@@ -114,7 +113,7 @@ def get_transaction(world: World | str, tx_id: str) -> dict[str, Any]:
     w = _coerce_world(world)
     records = _records(w.state())
     try:
-        return copy.deepcopy(records[tx_id])
+        return _deepcopy_state(records[tx_id])
     except KeyError:
         raise KeyError(f"unknown transaction {tx_id!r}") from None
 
@@ -123,7 +122,7 @@ def list_transactions(world: World | str) -> list[dict[str, Any]]:
     """Return copies of all transaction records, ordered by tx_id."""
     w = _coerce_world(world)
     records = _records(w.state())
-    return [copy.deepcopy(records[k]) for k in sorted(records)]
+    return [_deepcopy_state(records[k]) for k in sorted(records)]
 
 
 #: Statuses a successor agent still needs to know about. Committed and
@@ -147,7 +146,7 @@ def live_transactions(
     w = _coerce_world(world)
     records = _records(w.state(version=version))
     return [
-        copy.deepcopy(records[k])
+        _deepcopy_state(records[k])
         for k in sorted(records)
         if records[k].get("status") in NON_TERMINAL_STATUSES
     ]
@@ -175,7 +174,7 @@ def _mutate(
             current = records[tx_id]
         except KeyError:
             raise KeyError(f"unknown transaction {tx_id!r}") from None
-        updated = change(copy.deepcopy(current))
+        updated = change(_deepcopy_state(current))
         new_records = dict(records)
         new_records[tx_id] = updated
         new_doc = dict(doc)
@@ -192,7 +191,7 @@ def _mutate(
         except ConflictError as e:
             last_error = e
             continue
-        return copy.deepcopy(updated)
+        return _deepcopy_state(updated)
     raise TransactionError(
         f"transaction {tx_id!r} stayed contended after {_MAX_WRITE_ATTEMPTS} attempts"
     ) from last_error
@@ -232,7 +231,7 @@ def propose(
     record: dict[str, Any] = {
         "tx_id": tx_id,
         "kind": kind,
-        "payload": copy.deepcopy(payload),
+        "payload": _deepcopy_state(payload),
         "actor": actor,
         "idempotency_key": f"txkey-{tx_id}",
         "status": PROPOSED,
@@ -262,7 +261,7 @@ def propose(
         except ConflictError as e:
             last_error = e
             continue
-        return copy.deepcopy(record)
+        return _deepcopy_state(record)
     raise TransactionError(
         f"transaction {tx_id!r} stayed contended after {_MAX_WRITE_ATTEMPTS} attempts"
     ) from last_error
@@ -340,7 +339,7 @@ def record_observation(
                 "receipt idempotency key does not match the transaction"
             )
         record = _move(record, OBSERVED)
-        record["receipt"] = copy.deepcopy(receipt)
+        record["receipt"] = _deepcopy_state(receipt)
         return record
 
     return _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
@@ -470,7 +469,7 @@ def reconcile(
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
             record = _move(record, OBSERVED)
-            record["receipt"] = copy.deepcopy(receipt)
+            record["receipt"] = _deepcopy_state(receipt)
             record["reconciliations"] = int(record["reconciliations"]) + 1
             return record
 

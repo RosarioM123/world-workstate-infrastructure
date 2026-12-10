@@ -261,3 +261,56 @@ def test_history_records_every_transition(world):
     assert any("propose transaction t1" in n for n in notes)
     assert any("commit transaction t1" in n for n in notes)
     assert world.verify() is True
+
+
+def _deep_doc(depth, leaf=1):
+    doc = {"v": leaf}
+    for _ in range(depth):
+        doc = {"a": doc}
+    return doc
+
+
+def test_propose_deep_payload_never_raw_recursion_error(world):
+    # Day 29 13:00: propose copied the payload with copy.deepcopy,
+    # which recurses per level, so a 1200-deep payload raised a raw
+    # RecursionError before the ledger ever saw it. Version-tolerant
+    # like the Day 28 update test: on 3.11 _canonical trips first
+    # with a clean ValueError (which also proves the copy already
+    # succeeded); on 3.12 the intent commits and reads back. No deep
+    # == here: compare scalars reached iteratively.
+    outcome = None
+    try:
+        rec = tx.propose(
+            world, "deep", "send", {"nested": _deep_doc(1200)}, actor="agent-a"
+        )
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
+    except RecursionError:
+        outcome = "recursed"
+    assert outcome is None, "raw RecursionError escaped propose"
+    assert rec["status"] == tx.PROPOSED
+    got = tx.get_transaction(world, "deep")
+    node = got["payload"]["nested"]
+    for _ in range(1200):
+        node = node["a"]
+    assert node == {"v": 1}
+    assert [r["tx_id"] for r in tx.list_transactions(world)] == ["deep"]
+    assert [r["tx_id"] for r in tx.live_transactions(world)] == ["deep"]
+
+
+def test_record_observation_deep_receipt_never_raw_recursion_error(world):
+    # Day 29 13:00: the receipt copy had the same recursive
+    # deepcopy exposure as the payload copy.
+    key = _executing(world)
+    receipt = {"idempotency_key": key, "nested": _deep_doc(1200)}
+    outcome = None
+    try:
+        rec = tx.record_observation(world, "t1", receipt, actor="agent-a")
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
+    except RecursionError:
+        outcome = "recursed"
+    assert outcome is None, "raw RecursionError escaped record_observation"
+    assert rec["status"] == tx.OBSERVED

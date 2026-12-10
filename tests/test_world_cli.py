@@ -837,13 +837,35 @@ def _deep_state(depth, leaf):
     return doc
 
 
+def test_diff_values_deep_state_no_recursion():
+    # Day 29 13:00: the walk itself, pinned on every interpreter
+    # with no JSON involved. The end-to-end test below cannot run
+    # on 3.11, whose JSON encoder cannot canonicalize 1200 levels.
+    from world.cli import _diff_values
+
+    out = []
+    _diff_values(_deep_state(1200, 1), _deep_state(1200, 2), "", out)
+    assert len(out) == 1
+    assert out[0]["path"] == ".".join(["a"] * 1200 + ["v"])
+    assert out[0]["change"] == "modified"
+    assert out[0]["old"] == 1
+    assert out[0]["new"] == 2
+
+
 def test_cli_diff_deep_state(store, capsys):
     # Day 29: a 1200-deep state commits and reads back, but the
     # recursive _diff_values tripped on it, so `world diff` exited 1
     # for a state WORLD accepted. No deep == here (Day 28 finding):
-    # compare the path and scalars only.
-    _update(store, "d", _deep_state(1200, 1))
-    _update(store, "d", _deep_state(1200, 2))
+    # compare the path and scalars only. Version-tolerant (Day 29
+    # 13:00, CI run 48541924497): on 3.11 the state cannot be
+    # committed at all, _canonical raises a clean ValueError, and
+    # the walk is pinned by the unit test above instead.
+    try:
+        _update(store, "d", _deep_state(1200, 1))
+        _update(store, "d", _deep_state(1200, 2))
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
     assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 0
     changes = json.loads(capsys.readouterr().out)
     assert len(changes) == 1
@@ -874,7 +896,13 @@ def test_cli_export_import_deep_state(store, tmp_path, capsys):
     # Day 29: import of a 1200-deep version used to exit 1 from the
     # recursive envelope scan AFTER w.update had already imported
     # the version: a partial import reported as a failure.
-    _update(store, "src", _deep_state(1200, 1))
+    # Version-tolerant like the diff test above: on 3.11 the deep
+    # state cannot be committed in the first place.
+    try:
+        _update(store, "src", _deep_state(1200, 1))
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
     dump = tmp_path / "dump.jsonl"
     assert cli(store, "export", "src", "--file", str(dump)) == 0
     capsys.readouterr()
