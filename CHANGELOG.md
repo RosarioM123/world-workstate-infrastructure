@@ -482,6 +482,31 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Deep-state encryption tests no longer trip on Python 3.11
+  (Mission Day 28, 19:00 session, suite 940 to 942): CI run
+  48372899209 on the 13:00 tip failed test (3.11) with 3 failed,
+  937 passed, and the job log finally names the failing test
+  (the log download works again). All three failures are the
+  Day 28 13:00 deep-state tests, failing at the test's own
+  `assert` line with `RecursionError: maximum recursion depth
+  exceeded in comparison`, not in production code: `dict.__eq__`
+  recurses per level and on 3.11 counts against the Python
+  recursion limit (default 1000), so comparing two 1200-deep
+  dicts trips it, while on 3.12 the C recursion limit is separate
+  and higher, so the local suite stayed green. The production
+  calls all completed on 3.11 (the `problem is None` asserts
+  passed on CI). A new iterative `_deep_equal` helper in the test
+  file compares with an explicit stack (plus a visited id-pair
+  set so cycles terminate), and the four deep comparisons in the
+  file use it, including the latent fourth in
+  `test_update_encrypted_deep_state_no_recursion`, which passed
+  on 3.11 only because `_canonical` trips first there. Two new
+  tests pin the helper (1200-deep equal and unequal at the top
+  and bottom, a 20000-deep comparison where `==` itself raises
+  even on 3.12, shallow cases, cycles). Probed: sibling
+  operations (`state`, `verify`, `history`, `blame`,
+  `state_diff`, `packet_from_state`) are clean on a committed
+  1200-deep state.
 - Field encryption works on deep states (Mission Day 28, 13:00
   session, suite 932 to 940): a 1200-deep state commits through
   `World.update`, but `encrypt_fields` and `decrypt_fields` raised a

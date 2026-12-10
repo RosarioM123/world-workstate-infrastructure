@@ -4,7 +4,11 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-09** (Mission Day 28 13:00 session, follow-up
+**Updated 2026-12-09** (Mission Day 28 19:00 session: the CI
+red-test failure is finally named from the job log, and it is a
+test-only `==` recursion on 3.11, fixed with an iterative deep
+comparison in the encryption tests, suite 940 to 942. Before it,
+the Day 28 13:00 session, follow-up
 to the 07:00 session: field encryption works on deep states, so
 `encrypt_fields` and `decrypt_fields` no longer raise a raw
 `RecursionError` on a storable 1200-deep state (iterative deep copy
@@ -32,8 +36,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 940 passing, 0 failing (full suite run locally
-2026-12-09, Python 3.12.3; the Day 28 13:00 session added 8 tests
+**Tests:** 942 passing, 0 failing (full suite run locally
+2026-12-09, Python 3.12.3; the Day 28 19:00 session added 2 tests
+pinning the iterative deep-equality helper used by the deep-state
+encryption tests (1200-deep equal and unequal, 20000-deep,
+shallow cases, cycles). The Day 28 13:00 session added 8 tests
 pinning field encryption on deep states (1200-deep encrypt/decrypt
 roundtrips, error-order preservation, the iterative deep copy,
 a bare list-element envelope roundtrip). The Day 28 07:00 session added 9 tests

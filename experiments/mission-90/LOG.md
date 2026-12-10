@@ -2455,3 +2455,35 @@ raise RecursionError; _canonical/_loads_state ceilings stay clean
 ValueErrors by design. Next: Rosario's review of the report
 (Issue #38), then the O1 implementation issue and the benchmark
 dataset design; watch the CI run on the new tip.
+
+Day 28 19:00: the CI red-test failure is finally NAMED from the
+job log, which downloads again. CI run 48372899209 on 3f36690
+failed test (3.11), 3 failed, 937 passed; all other jobs green.
+All three failures are Day 28 13:00 deep-state encryption tests,
+failing at the test's own assert line with RecursionError:
+maximum recursion depth exceeded in comparison. Production code
+is innocent: the problem-is-None asserts passed on CI, so
+encrypt_fields, decrypt_fields, and _deepcopy_state all completed
+without recursing on 3.11. Root cause: dict.__eq__ recurses per
+level and on 3.11 counts against the Python recursion limit
+(default 1000), so comparing two 1200-deep dicts trips it; on
+3.12 the C recursion limit is separate and higher, so the local
+suite stayed green. Probed: 1200-deep == returns True on local
+3.12.3, 20000-deep == raises the same RecursionError, so the
+comparison itself is depth-limited on every version and the
+ceiling just moves. Fix: iterative _deep_equal helper in the test
+file (explicit stack, visited id-pair set so cycles terminate)
+and the four deep comparisons in the file use it, including the
+latent fourth in test_update_encrypted_deep_state_no_recursion,
+which passed on 3.11 only because _canonical trips first there.
+2 new tests pin the helper (1200-deep equal and unequal at the
+top and bottom, 20000-deep, shallow cases, cycles). Sibling
+operations probed clean on a committed 1200-deep state: state,
+verify, history, blame, state_diff, packet_from_state. Suite 940
+to 942, ruff and mypy clean. Python 3.11 is not installed in this
+VM, so the 3.11 pass cannot be reproduced locally; the fix removes
+the only recursion the CI traceback names. Issue #38 still open
+with 0 comments, no review yet, so nothing from the report is
+built. Next: watch the CI run on the new tip; Rosario's review of
+the report (Issue #38), then the O1 implementation issue and the
+benchmark dataset design.
