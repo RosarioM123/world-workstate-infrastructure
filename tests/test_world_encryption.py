@@ -31,6 +31,41 @@ def _run_without_raw_recursion(fn):
         return None, "recursed"
 
 
+def _deep_equal(a, b):
+    """Iterative deep equality for JSON-shaped data.
+
+    Day 28 19:00: ``==`` on dicts recurses per level, so comparing
+    two 1200-deep states trips the Python recursion limit on 3.11
+    (``RecursionError: maximum recursion depth exceeded in
+    comparison``) even though the code under test never recursed.
+    This helper compares with an explicit stack instead. A visited
+    set of id-pairs keeps cyclic structures terminating.
+    """
+    stack = [(a, b)]
+    seen = set()
+    while stack:
+        x, y = stack.pop()
+        if isinstance(x, dict) and isinstance(y, dict):
+            if set(x) != set(y):
+                return False
+            pair = (id(x), id(y))
+            if pair in seen:
+                continue
+            seen.add(pair)
+            stack.extend((x[k], y[k]) for k in x)
+        elif isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                return False
+            pair = (id(x), id(y))
+            if pair in seen:
+                continue
+            seen.add(pair)
+            stack.extend(zip(x, y))
+        elif type(x) is not type(y) or x != y:
+            return False
+    return True
+
+
 def _deep_state_with_secret(depth):
     """A state nested ``depth`` levels deep with an encrypted field
     at the bottom; returns (state, dot-path of the secret field)."""
@@ -460,7 +495,9 @@ def test_encrypt_decrypt_deep_state_no_recursion(tmp_path):
     w.store_field_keys(enc[1])
     back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, enc[0]))
     assert problem is None, "decrypt_fields raised a raw RecursionError"
-    assert back == state
+    # Day 28 19:00: == would recurse per level and trip on 3.11;
+    # compare the deep roundtrip iteratively instead.
+    assert _deep_equal(back, state)
 
 
 def test_decrypt_fields_deep_state_no_recursion(tmp_path):
@@ -479,7 +516,7 @@ def test_decrypt_fields_deep_state_no_recursion(tmp_path):
     back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, state))
     assert problem is None, "decrypt_fields raised a raw RecursionError"
     assert back["secret"] == "s3cr3t"
-    assert back["deep"] == deep
+    assert _deep_equal(back["deep"], deep)
 
 
 def test_decrypt_fields_error_order_preserved(tmp_path):
@@ -522,8 +559,48 @@ def test_deepcopy_state_deep_no_recursion():
         doc = {"a": doc}
     result, problem = _run_without_raw_recursion(lambda: _deepcopy_state(doc))
     assert problem is None, "_deepcopy_state raised a raw RecursionError"
-    assert result == doc
+    assert _deep_equal(result, doc)
     assert result is not doc
+
+
+def test_deep_equal_iterative():
+    # Day 28 19:00: the helper must agree with == on shallow data,
+    # catch differences at the top and at the bottom of a 1200-deep
+    # structure, and survive a 20000-deep comparison, where == itself
+    # raises RecursionError even on this interpreter (probed).
+    assert _deep_equal({"a": [1, {"b": 2}]}, {"a": [1, {"b": 2}]})
+    assert not _deep_equal({"a": 1}, {"a": 2})
+    assert not _deep_equal({"a": 1}, {"a": 1, "b": 2})
+    assert not _deep_equal([1, 2], [1, 3])
+    assert not _deep_equal({"a": 1}, [("a", 1)])
+    assert not _deep_equal(1, True)
+    doc: dict = {"leaf": 1}
+    for _ in range(1200):
+        doc = {"a": doc}
+    assert _deep_equal(doc, _deepcopy_state(doc))
+    bottom = _deepcopy_state(doc)
+    node = bottom
+    for _ in range(1200):
+        node = node["a"]
+    node["leaf"] = 2
+    assert not _deep_equal(doc, bottom)
+    top = _deepcopy_state(doc)
+    top["a"] = {"leaf": 9}
+    assert not _deep_equal(doc, top)
+    very_deep: dict = {"leaf": 1}
+    for _ in range(20000):
+        very_deep = {"a": very_deep}
+    assert _deep_equal(very_deep, _deepcopy_state(very_deep))
+
+
+def test_deep_equal_handles_cycles():
+    a: dict = {}
+    a["self"] = a
+    b: dict = {}
+    b["self"] = b
+    assert _deep_equal(a, b)
+    c: dict = {"self": {}}
+    assert not _deep_equal(a, c)
 
 
 def test_deepcopy_state_preserves_shared_identity():
@@ -568,4 +645,4 @@ def test_update_encrypted_deep_state_no_recursion(tmp_path):
     stored, _ = w.read()
     back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, stored))
     assert problem is None, "decrypt_fields raised a raw RecursionError"
-    assert back == state
+    assert _deep_equal(back, state)
