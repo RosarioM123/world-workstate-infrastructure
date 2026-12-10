@@ -2513,3 +2513,26 @@ Suite 942 to 946, ruff and mypy clean. Measured: diff about
 0.98 ms and 4.60 ms (linear). Next: Rosario's review of the
 report (Issue #38), then the O1 implementation issue and the
 benchmark dataset design.
+
+Day 29 13:00: CI run 48541924497 on the 07:00 tip (60d1a06)
+completed FAILURE, test (3.11) 2 failed, 944 passed, named from
+the job log: test_cli_diff_deep_state and
+test_cli_export_import_deep_state, both ValueError "state nested
+too deeply to serialize" while seeding. The Day 29 07:00 tests
+commit a 1200-deep state through World.update, which the 3.11
+JSON encoder cannot canonicalize; production walks are iterative
+and innocent. The tests are now version-tolerant in the Day 28
+pattern, plus a direct _diff_values unit test at 1200 levels that
+runs on every interpreter. Same class probed live: transactions
+propose with a 1200-deep payload, record_observation with a
+1200-deep receipt, and transcript _merge_items on a 1200-deep
+state all raised a raw RecursionError from copy.deepcopy. Every
+copy site in transactions.py (payload, receipt, get/list/live,
+_mutate) and producers/transcript.py now uses the iterative
+_deepcopy_state from core. 4 new tests, suite 946 to 950, ruff
+and mypy clean. Measured: _deepcopy_state about 0.76 ms at 1200
+levels and 3.74 ms at 5000 (linear). Issue #38 still open with 0
+comments, so nothing from the report is built. Next: watch the
+CI run on the new tip (the 3.11 job is the confirmation);
+Rosario's review of the report (Issue #38), then the O1
+implementation issue and the benchmark dataset design.

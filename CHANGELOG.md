@@ -482,6 +482,23 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Deep payloads, receipts, and transcript merges no longer trip
+  on recursion, and the Day 29 deep CLI tests are version-tolerant
+  (Mission Day 29, 13:00 session, suite 946 to 950): CI run
+  48541924497 on the 07:00 tip failed test (3.11), 2 failed, 944
+  passed, named from the job log: the two new deep CLI tests seed
+  by committing a 1200-deep state, which the 3.11 JSON encoder
+  cannot canonicalize. They now follow the Day 28 pattern (clean
+  ValueError on 3.11, full assertions where the state commits),
+  plus a direct _diff_values unit test at 1200 levels that runs
+  on every interpreter. Same class, probed live: transactions
+  propose with a 1200-deep payload, record_observation with a
+  1200-deep receipt, and transcript _merge_items on a 1200-deep
+  state all raised a raw RecursionError from copy.deepcopy.
+  Every copy site in transactions.py and producers/transcript.py
+  now uses the iterative _deepcopy_state from core. Four new
+  tests pin the deep payload, deep receipt, deep merge, and the
+  diff walk.
 - CLI diff and import work on deep states (Mission Day 29,
   07:00 session, suite 942 to 946): a 1200-deep state commits and
   reads back, but the two recursive walks left in

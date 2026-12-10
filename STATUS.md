@@ -4,7 +4,14 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-10** (Mission Day 29 07:00 session: CLI diff
+**Updated 2026-12-10** (Mission Day 29 13:00 session: CI run
+48541924497 on the 07:00 tip failed test (3.11) on the two new
+deep CLI tests, which seed by committing a 1200-deep state the
+3.11 JSON encoder cannot canonicalize; they are now
+version-tolerant with a direct diff-walk unit test, and
+transactions payload/receipt copies plus transcript merge use
+the iterative deep copy instead of recursive copy.deepcopy,
+suite 946 to 950. Before it, the Day 29 07:00 session: CLI diff
 and import work on deep states, so `world diff` walks a committed
 1200-deep state instead of exiting 1, and `world import` no longer
 reports a partial import as a failure when the envelope scan trips
@@ -42,8 +49,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 946 passing, 0 failing (full suite run locally
-2026-12-10, Python 3.12.3; the Day 29 07:00 session added 4 tests
+**Tests:** 950 passing, 0 failing (full suite run locally
+2026-12-10, Python 3.12.3; the Day 29 13:00 session added 4 tests
+pinning deep transaction payload and receipt copies, deep
+transcript merge, and the diff walk at 1200 levels. The Day 29
+07:00 session added 4 tests
 pinning CLI diff and import on deep states (1200-deep diff and
 export/import round trip, diff order, envelope scan order and
 paths). The Day 28 19:00 session added 2 tests
