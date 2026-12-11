@@ -2604,3 +2604,26 @@ re-verification triggers, packet surfaces stale evidence. Suite
 test_sdk.py under local ruff, as before). Next: LangGraph and Letta
 adapters, then signed events and per-actor RBAC; benchmark dataset
 design alongside.
+
+## Day 30 13:00 ramp session (2026-12-11): signed events, RBAC, adapters
+
+Build order items 3 and 4 plus benchmark design. world.actors:
+registry, roles/permissions, one-way revocation, persisted under
+the actors key; optional registry= gate on transaction propose,
+authorize, begin_execution, verify, commit (denial writes
+nothing; no registry keeps self-asserted actors, pinned).
+world.signed_events: Ed25519 per-actor signing over canonical
+payloads, verify_chain against the registry (tamper, reorder,
+dropped event, impersonation, unregistered, revoked, keyless all
+named), append-only persisted log. world.adapters: duck-typed
+LangGraph-style checkpointer and Letta-style memory blocks, no
+framework dependency, not tested against the real packages (not
+installed here), stated in module and guide. world.benchmarks:
+12 seed tasks across Handoff/Recovery/Evidence/Drift, fair
+baseline arms, deterministic scoring; no model has run them.
+Example examples/actors_signed_events.py pinned by test.
+Measured: registry.can 0.001 ms, sign 5.7 ms, verify_chain
+8.8 ms/event, adapter writes 1 to 2 ms. Suite 1012 to 1100,
+ruff and mypy clean on changed code. Next: key rotation and
+revocation for actor keys, adapter conformance against real
+LangGraph/Letta when installable, benchmark runner harness.

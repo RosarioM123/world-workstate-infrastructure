@@ -7,6 +7,28 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Signed events, per-actor RBAC, framework adapters, benchmark
+  design (2026-12-11, Mission Day 30, 13:00 ramp session, suite
+  1012 to 1100): `world.actors` (registry, roles, permissions,
+  one-way revocation, persisted under the `actors` key) with an
+  optional `registry=` RBAC gate on transaction propose,
+  authorize, begin_execution, verify, and commit (denial writes
+  nothing; without a registry actor strings stay self-asserted);
+  `world.signed_events` (Ed25519 per-actor event signing over
+  domain-separated canonical payloads, chain verification against
+  the registry naming tamper, reorder, impersonation, and
+  revoked-actor failures, append-only log persisted under
+  `signed_events`); `world.adapters` (duck-typed LangGraph-style
+  checkpointer and Letta-style memory blocks over WORLD state, no
+  framework dependency, not tested against the real packages,
+  which are not installed here); `world.benchmarks`
+  (preregistered Handoff/Recovery/Evidence/Drift task schema, 12
+  seed tasks, fair-baseline arms, deterministic scoring; no model
+  has run them). Guide: `docs/ACTORS_AND_ADAPTERS.md`. Example:
+  `examples/actors_signed_events.py`. Measured costs in
+  `experiments/perf/RESULTS.md`.
+
+### Added
 - Bet 1 O1 transaction hardening and evidence freshness (2026-12-11,
   Mission Day 30, 10:00 ramp session, suite 966 to 1012):
   `world.receipts` (in-memory and SQLite receipt stores, first
