@@ -68,6 +68,12 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
             raise ValueError(f"step {i} kind must be a non-empty string")
         if not isinstance(payload, dict):
             raise TypeError(f"step {i} payload must be a dict")
+        reserved = {"saga_id", "step_index"} & set(payload)
+        if reserved:
+            raise ValueError(
+                f"step {i} payload uses reserved keys {sorted(reserved)}; "
+                "they are set by create_saga and must not be clobbered"
+            )
         compensation = step.get("compensation")
         if compensation is not None:
             if not isinstance(compensation, dict):
@@ -78,6 +84,12 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
                 raise ValueError(f"step {i} compensation kind is required")
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
+            reserved = {"saga_id", "compensates"} & set(compensation["payload"])
+            if reserved:
+                raise ValueError(
+                    f"step {i} compensation payload uses reserved keys "
+                    f"{sorted(reserved)}"
+                )
         clean.append(
             {
                 "tx_id": tx_id,
@@ -163,13 +175,29 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
             failed.append(step["tx_id"])
         else:
             pending.append(step["tx_id"])
+    statuses = {
+        step["tx_id"]: tx.get_transaction(w, step["tx_id"])["status"]
+        for step in saga["steps"]
+    }
+    uncompensatable = [
+        step["tx_id"]
+        for step in saga["steps"]
+        if statuses[step["tx_id"]] in _COMPLETED
+        and step.get("compensation") is None
+    ]
+    needs_undo = any(status in _COMPLETED for status in statuses.values())
     if len(completed) == len(saga["steps"]):
         overall = "completed"
     elif saga.get("compensating"):
         overall = "compensating"
-    elif failed and any(
-        tx.get_transaction(w, s["tx_id"])["status"] in _COMPLETED for s in saga["steps"]
+    elif failed and needs_undo and len(uncompensatable) == sum(
+        1 for status in statuses.values() if status in _COMPLETED
     ):
+        # Every completed step is uncompensatable: no compensation
+        # transaction can ever be proposed, so needs_compensation
+        # would be a permanent false promise. Name it blocked.
+        overall = "compensation_blocked"
+    elif failed and needs_undo:
         overall = "needs_compensation"
     elif failed:
         overall = "failed"
@@ -181,6 +209,7 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         "completed": completed,
         "failed": failed,
         "pending": pending,
+        "uncompensatable": uncompensatable if failed else [],
     }
 
 

@@ -70,9 +70,14 @@ def test_saga_payload_reserved_keys_not_silently_clobbered(tmp_path):
 
 def _complete(world, tx_id):
     tx.authorize(world, tx_id, actor="alice")
-    tx.begin_execution(world, tx_id, actor="alice")
-    tx.observe(world, tx_id, {"outcome": "done"}, actor="alice")
-    tx.verify(world, tx_id, lambda receipt: True, actor="alice")
+    key = tx.begin_execution(world, tx_id, actor="alice")
+    tx.record_observation(
+        world,
+        tx_id,
+        {"idempotency_key": key, "outcome": "done"},
+        actor="alice",
+    )
+    tx.verify(world, tx_id, lambda receipt, payload: True, actor="alice")
     tx.commit(world, tx_id, actor="alice")
 
 
