@@ -181,6 +181,17 @@ def _mutate(
             raise KeyError(f"unknown transaction {tx_id!r}") from None
         updated = change(_deepcopy_state(current))
         updated["updated_at"] = time.time()
+        if updated["status"] != current["status"]:
+            history = list(updated.get("history") or [])
+            history.append(
+                {
+                    "from": current["status"],
+                    "to": updated["status"],
+                    "actor": actor,
+                    "at": updated["updated_at"],
+                }
+            )
+            updated["history"] = history
         new_records = dict(records)
         new_records[tx_id] = updated
         new_doc = dict(doc)
@@ -254,6 +265,7 @@ def propose(
         "transitions": 0,
         "receipt": None,
         "reconciliations": 0,
+        "history": [{"from": None, "to": PROPOSED, "actor": actor, "at": now}],
     }
     last_error: ConflictError | None = None
     for _ in range(_MAX_WRITE_ATTEMPTS):
