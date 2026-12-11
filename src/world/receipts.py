@@ -26,6 +26,8 @@ whose transactions are terminal and past the dispute window.
 
 from __future__ import annotations
 
+import json
+import math
 import threading
 import time
 from typing import Any, Protocol, Self
@@ -45,7 +47,60 @@ def _validate_receipt(receipt: Any) -> str:
         raise TypeError("receipt idempotency_key must be a string")
     if not key:
         raise ValueError("receipt idempotency_key must not be empty")
+    _require_strict_json(receipt)
     return key
+
+
+def _require_strict_json(receipt: dict[str, Any]) -> None:
+    """Both stores accept exactly the same receipts.
+
+    The in-memory store used to accept int keys, NaN, and bytes
+    that SQLite coerced ({1: "a"} stored as {"1": "a"}) or
+    rejected, so a receipt could record in one store and conflict
+    or vanish in the other. Strict JSON only, checked iteratively.
+    """
+    seen: set[int] = set()
+    stack: list[Any] = [receipt]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                raise ValueError("receipt must not contain cycles or shared nodes")
+            seen.add(id(node))
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str):
+                    raise ValueError(
+                        f"receipt keys must be strings, got {type(key).__name__}"
+                    )
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, bool) or node is None or isinstance(node, str):
+            pass
+        elif isinstance(node, int):
+            pass
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError("receipt numbers must be finite")
+        else:
+            raise TypeError(
+                f"receipt values must be JSON values, got {type(node).__name__}"
+            )
+
+
+def _validate_prune_timestamp(timestamp: Any) -> float:
+    if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+        raise TypeError("prune timestamp must be a number")
+    if not math.isfinite(timestamp):
+        raise ValueError("prune timestamp must be finite")
+    return float(timestamp)
+
+
+def _validate_lookup_key(idempotency_key: Any) -> str:
+    if not isinstance(idempotency_key, str):
+        raise TypeError("idempotency_key must be a string")
+    return idempotency_key
 
 
 class ReceiptStore(Protocol):
@@ -87,6 +142,7 @@ class InMemoryReceiptStore:
             return _deepcopy_state(stored)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
+        _validate_lookup_key(idempotency_key)
         with self._lock:
             existing = self._receipts.get(idempotency_key)
             return _deepcopy_state(existing[0]) if existing else None
@@ -100,6 +156,7 @@ class InMemoryReceiptStore:
         Explicit retention policy only: see the module docstring for
         why pruning removes deduplication evidence.
         """
+        timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             stale = [k for k, (_, ts) in self._receipts.items() if ts < timestamp]
             for k in stale:
@@ -144,7 +201,7 @@ class SqliteReceiptStore:
         import sqlite3
 
         key = _validate_receipt(receipt)
-        body = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+        body = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
         with self._lock:
             try:
                 self._conn.execute(
@@ -164,8 +221,7 @@ class SqliteReceiptStore:
             return _deepcopy_state(receipt)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
-        import json
-
+        _validate_lookup_key(idempotency_key)
         with self._lock:
             row = self._conn.execute(
                 "SELECT receipt_json FROM receipts WHERE idempotency_key = ?",
@@ -178,6 +234,7 @@ class SqliteReceiptStore:
 
     def prune_before(self, timestamp: float) -> int:
         """Delete receipts recorded before ``timestamp``; return count."""
+        timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM receipts WHERE recorded_at < ?", (timestamp,)
