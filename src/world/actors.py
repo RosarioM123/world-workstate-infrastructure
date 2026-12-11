@@ -73,6 +73,18 @@ class PermissionDenied(Exception):
     """Raised when an actor lacks a required permission."""
 
 
+def _normalize_key(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError("public key hex must be a string")
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError as exc:
+        raise ValueError("public key hex must be hex") from exc
+    if len(raw) != 32:
+        raise ValueError("public key hex must encode 32 bytes")
+    return raw.hex()
+
+
 @dataclass(frozen=True)
 class Actor:
     """One authenticated-actor identity record.
@@ -86,6 +98,7 @@ class Actor:
     roles: frozenset[Role] = frozenset()
     public_key_hex: str | None = None
     revoked: bool = False
+    previous_public_key_hexes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.actor_id, str):
@@ -97,13 +110,25 @@ class Actor:
             if not isinstance(role, Role):
                 raise TypeError(f"roles must be Role values, got {role!r}")
         object.__setattr__(self, "roles", roles)
+        if not isinstance(self.revoked, bool):
+            raise TypeError("revoked must be a bool")
         if self.public_key_hex is not None:
-            try:
-                raw = bytes.fromhex(self.public_key_hex)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("public_key_hex must be hex") from exc
-            if len(raw) != 32:
-                raise ValueError("public_key_hex must encode 32 bytes")
+            object.__setattr__(
+                self, "public_key_hex", _normalize_key(self.public_key_hex)
+            )
+        previous = tuple(self.previous_public_key_hexes)
+        normalized = tuple(_normalize_key(key) for key in previous)
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("previous_public_key_hexes must not repeat a key")
+        if self.public_key_hex in normalized:
+            raise ValueError("current key must not also be a previous key")
+        object.__setattr__(self, "previous_public_key_hexes", normalized)
+
+    @property
+    def all_public_key_hexes(self) -> tuple[str, ...]:
+        """Current key first, then retired keys in rotation order."""
+        current = (self.public_key_hex,) if self.public_key_hex else ()
+        return current + self.previous_public_key_hexes
 
     @property
     def permissions(self) -> frozenset[Permission]:
@@ -120,6 +145,7 @@ class Actor:
             "roles": sorted(role.value for role in self.roles),
             "public_key_hex": self.public_key_hex,
             "revoked": self.revoked,
+            "previous_public_key_hexes": list(self.previous_public_key_hexes),
         }
 
     @classmethod
@@ -128,11 +154,32 @@ class Actor:
             raise TypeError("actor record must be a dict")
         if "actor_id" not in data:
             raise ValueError("actor record is missing actor_id")
+        unknown = set(data) - {
+            "actor_id",
+            "roles",
+            "public_key_hex",
+            "revoked",
+            "previous_public_key_hexes",
+        }
+        if unknown:
+            raise ValueError(f"actor record has unknown keys {sorted(unknown)}")
+        roles_raw = data.get("roles", [])
+        if not isinstance(roles_raw, list) or not all(
+            isinstance(value, str) for value in roles_raw
+        ):
+            raise TypeError("actor roles must be a list of role names")
+        previous_raw = data.get("previous_public_key_hexes", [])
+        if not isinstance(previous_raw, list):
+            raise TypeError("previous_public_key_hexes must be a list")
+        # No coercion: revoked "false" used to become True, and a
+        # truthy string from a hand-edited record must fail loudly
+        # instead of silently changing who is trusted.
         return cls(
             actor_id=data["actor_id"],
-            roles=frozenset(Role(value) for value in data.get("roles", [])),
+            roles=frozenset(Role(value) for value in roles_raw),
             public_key_hex=data.get("public_key_hex"),
-            revoked=bool(data.get("revoked", False)),
+            revoked=data.get("revoked", False),
+            previous_public_key_hexes=tuple(previous_raw),
         )
 
 
@@ -143,6 +190,8 @@ class ActorRegistry:
     _actors: dict[str, Actor] = field(default_factory=dict)
 
     def register(self, actor: Actor) -> Actor:
+        if not isinstance(actor, Actor):
+            raise TypeError("register expects an Actor")
         if actor.actor_id in self._actors:
             raise ValueError(f"actor {actor.actor_id!r} already registered")
         self._actors[actor.actor_id] = actor
@@ -160,17 +209,57 @@ class ActorRegistry:
             roles=actor.roles,
             public_key_hex=actor.public_key_hex,
             revoked=True,
+            previous_public_key_hexes=actor.previous_public_key_hexes,
         )
         self._actors[actor_id] = revoked
         return revoked
 
+    def rotate_key(self, actor_id: str, new_public_key_hex: str) -> Actor:
+        """Rotate an actor's signing key, keeping the old key on record.
+
+        Historical events signed with the old key stay verifiable
+        through ``previous_public_key_hexes``; new events must use
+        the new key. Rotation of a revoked actor is refused:
+        revocation is terminal, re-registration uses a new id.
+        Pair with a rotation certificate signed by the old key
+        (``world.signed_events.make_rotation_certificate``) when a
+        third party must check the rotation was authorized by the
+        old key holder rather than merely asserted by the registry.
+        """
+        actor = self._actors.get(actor_id)
+        if actor is None:
+            raise ValueError(f"unknown actor {actor_id!r}")
+        if actor.revoked:
+            raise ValueError(f"actor {actor_id!r} is revoked; cannot rotate")
+        new_key = _normalize_key(new_public_key_hex)
+        if new_key == actor.public_key_hex:
+            raise ValueError("new key is already the current key")
+        if new_key in actor.previous_public_key_hexes:
+            raise ValueError("new key was already used and retired")
+        previous = actor.previous_public_key_hexes
+        if actor.public_key_hex is not None:
+            previous = (*previous, actor.public_key_hex)
+        rotated = Actor(
+            actor_id=actor.actor_id,
+            roles=actor.roles,
+            public_key_hex=new_key,
+            revoked=False,
+            previous_public_key_hexes=previous,
+        )
+        self._actors[actor_id] = rotated
+        return rotated
+
     def can(self, actor_id: str, permission: Permission) -> bool:
+        if not isinstance(permission, Permission):
+            raise TypeError("permission must be a Permission")
         actor = self._actors.get(actor_id)
         if actor is None:
             return False
         return permission in actor.permissions
 
     def require(self, actor_id: str, permission: Permission) -> Actor:
+        if not isinstance(permission, Permission):
+            raise TypeError("permission must be a Permission")
         actor = self._actors.get(actor_id)
         if actor is None:
             raise PermissionDenied(
