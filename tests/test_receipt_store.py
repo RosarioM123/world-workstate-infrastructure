@@ -78,3 +78,63 @@ def test_store_lookup_drives_reconcile(tmp_path):
     store.record(_receipt(key))
     assert tx.reconcile(world, "t1", store.lookup, actor="agent-b") == "observed"
     assert tx.get_transaction(world, "t1")["receipt"]["amount"] == 10
+
+
+# --- durable (SQLite) store -------------------------------------------------
+
+
+def test_sqlite_store_survives_reopen(tmp_path):
+    from world.receipts import SqliteReceiptStore
+
+    path = tmp_path / "receipts.db"
+    with SqliteReceiptStore(path) as store:
+        store.record(_receipt())
+    with SqliteReceiptStore(path) as store:
+        assert store.get("txkey-t1") == _receipt()
+        assert len(store) == 1
+
+
+def test_sqlite_store_conflict_and_replay(tmp_path):
+    from world.receipts import SqliteReceiptStore
+
+    with SqliteReceiptStore(tmp_path / "r.db") as store:
+        store.record(_receipt(amount=10))
+        assert store.record(_receipt(amount=10))["amount"] == 10
+        with pytest.raises(ReceiptConflictError):
+            store.record(_receipt(amount=999))
+        assert store.get("txkey-t1")["amount"] == 10
+
+
+def test_sqlite_store_concurrent_same_key_one_winner(tmp_path):
+    import threading
+
+    from world.receipts import SqliteReceiptStore
+
+    store = SqliteReceiptStore(tmp_path / "r.db")
+    outcomes = []
+
+    def worker(amount):
+        try:
+            store.record(_receipt(amount=amount))
+            outcomes.append(("ok", amount))
+        except ReceiptConflictError:
+            outcomes.append(("conflict", amount))
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(1 for kind, _ in outcomes if kind == "ok") == 1
+    assert len(store) == 1
+    store.close()
+
+
+def test_prune_before_removes_only_old_receipts():
+    import time
+
+    store = InMemoryReceiptStore()
+    store.record(_receipt("txkey-old"))
+    assert store.prune_before(time.time() - 3600) == 0
+    assert store.prune_before(time.time() + 3600) == 1
+    assert store.get("txkey-old") is None
