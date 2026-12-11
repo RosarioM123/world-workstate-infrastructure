@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -355,6 +356,23 @@ class Decision:
         )
 
 
+def _parse_timestamp(value: str, label: str) -> datetime | None:
+    """Parse an optional ISO 8601 timestamp; empty means unknown.
+
+    A timestamp without a UTC offset is rejected: freshness computed
+    against a guessed timezone would be silently wrong.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{label} is not an ISO 8601 timestamp: {value!r}") from None
+    if parsed.tzinfo is None:
+        raise ValueError(f"{label} must carry a UTC offset: {value!r}")
+    return parsed
+
+
 @dataclass
 class Evidence:
     """A finding backing the work, with where it came from.
@@ -368,7 +386,10 @@ class Evidence:
     on the claims that link to it: ``"supports"`` (the default, and
     what every pre-Prompt 9 item means), ``"contradicts"``, or
     ``"context"``. Contradictory evidence is how a claim gets
-    challenged without deleting the original item.
+    challenged without deleting the original item. ``observed_at``
+    and ``valid_until`` are optional ISO 8601 timestamps with UTC
+    offset; empty means unknown age, which freshness reporting treats
+    as unknown, never as fresh (see :mod:`world.freshness`).
     """
 
     claim: str
@@ -377,6 +398,8 @@ class Evidence:
     kind: str = ""
     source_id: str | None = None
     stance: str = "supports"
+    observed_at: str = ""
+    valid_until: str = ""
 
     def __post_init__(self) -> None:
         _require_str_field(self.claim, "claim")
@@ -390,6 +413,12 @@ class Evidence:
                 f"invalid evidence stance {self.stance!r}: "
                 f"use one of {', '.join(EVIDENCE_STANCES)}"
             )
+        _require_str_field(self.observed_at, "observed_at")
+        _require_str_field(self.valid_until, "valid_until")
+        observed = _parse_timestamp(self.observed_at, "observed_at")
+        valid_until = _parse_timestamp(self.valid_until, "valid_until")
+        if observed is not None and valid_until is not None and valid_until < observed:
+            raise ValueError("valid_until must not precede observed_at")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -405,6 +434,8 @@ class Evidence:
             kind=data.get("kind", ""),
             source_id=data.get("source_id"),
             stance=data.get("stance", "supports"),
+            observed_at=data.get("observed_at", ""),
+            valid_until=data.get("valid_until", ""),
         )
 
 
