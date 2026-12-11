@@ -23,6 +23,8 @@ Honesty constraints, built into the design:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -34,6 +36,7 @@ __all__ = [
     "score_drift",
     "score_evidence",
     "score_handoff",
+    "run_simulated",
     "score_recovery",
     "seed_tasks",
     "validate_dataset",
@@ -68,6 +71,38 @@ class BenchTask:
     ground_truth: dict[str, Any] = field(default_factory=dict)
     failure_injection: str = "none"
 
+    def __post_init__(self) -> None:
+        for name in ("task_id", "domain", "prompt"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+            if not value.strip():
+                raise ValueError(f"{name} must be nonempty")
+        if not isinstance(self.bench, Bench):
+            raise TypeError("bench must be a Bench")
+        if isinstance(self.stages, str) or not isinstance(self.stages, tuple):
+            raise TypeError("stages must be a tuple of stage names")
+        if not self.stages or not all(
+            isinstance(stage, str) and stage.strip() for stage in self.stages
+        ):
+            raise ValueError("stages must be nonempty stage names")
+        if not isinstance(self.ground_truth, dict):
+            raise TypeError("ground_truth must be a dict")
+        copied: dict[str, Any] = {}
+        for key, value in self.ground_truth.items():
+            if not isinstance(key, str):
+                raise TypeError("ground_truth keys must be strings")
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in value
+            ):
+                raise TypeError(
+                    "ground_truth values must be lists of id strings"
+                )
+            copied[key] = list(value)
+        object.__setattr__(self, "ground_truth", copied)
+        if not isinstance(self.failure_injection, str):
+            raise TypeError("failure_injection must be a string")
+
 
 def validate_dataset(tasks: list[BenchTask]) -> list[str]:
     problems: list[str] = []
@@ -82,10 +117,24 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
             problems.append(f"{task.task_id}: prompt must not be empty")
         if not task.domain.strip():
             problems.append(f"{task.task_id}: domain must not be empty")
+    covered = {task.bench for task in tasks if isinstance(task, BenchTask)}
+    for bench in Bench:
+        if bench not in covered:
+            problems.append(f"no tasks for bench {bench.value!r}")
     return problems
 
 
+def _require_id_set(name: str, value: Any) -> set[str]:
+    if not isinstance(value, (set, frozenset)):
+        raise TypeError(f"{name} must be a set of id strings")
+    if not all(isinstance(item, str) for item in value):
+        raise TypeError(f"{name} must contain only id strings")
+    return set(value)
+
+
 def _precision_recall_f1(expected: set[str], actual: set[str]) -> dict[str, Any]:
+    expected = _require_id_set("expected", expected)
+    actual = _require_id_set("actual", actual)
     hits = len(expected & actual)
     precision = hits / len(actual) if actual else 0.0
     recall = hits / len(expected) if expected else 0.0
@@ -105,8 +154,12 @@ def score_recovery(
     *, completed: set[str], expected: set[str], duplicates: int
 ) -> dict[str, Any]:
     """Completed actions after a crash, penalized per duplicate execution."""
+    if isinstance(duplicates, bool) or not isinstance(duplicates, int):
+        raise TypeError("duplicates must be an int")
     if duplicates < 0:
         raise ValueError("duplicates must not be negative")
+    completed = _require_id_set("completed", completed)
+    expected = _require_id_set("expected", expected)
     base = _precision_recall_f1(expected, completed)["f1"]
     penalty = duplicates / max(len(expected), 1)
     return {
@@ -125,6 +178,8 @@ def score_evidence(cited: set[str], supported: set[str]) -> dict[str, Any]:
 
 def score_drift(before: set[str], after: set[str]) -> dict[str, Any]:
     """State drift between two snapshots as Jaccard distance over ids."""
+    before = _require_id_set("before", before)
+    after = _require_id_set("after", after)
     union = before | after
     similarity = len(before & after) / len(union) if union else 1.0
     return {
@@ -252,3 +307,100 @@ def seed_tasks() -> list[BenchTask]:
             "assumption changed with no provenance",
         ),
     ]
+
+
+# Scripted-agent behavior per arm: (drop every Nth true id,
+# hallucinate one id). Deliberately imperfect for every arm,
+# including world, so a simulated run can never read as a rigged
+# perfect score. These numbers are instrument checks, not
+# findings about any real system.
+_SIMULATED_BEHAVIOR: dict[str, tuple[int, bool]] = {
+    "full_history": (3, True),
+    "summary": (2, True),
+    "structured_state": (3, False),
+    "mem0": (3, True),
+    "letta": (4, True),
+    "langgraph_checkpoint": (4, False),
+    "world": (2, False),
+}
+
+_TRUTH_KEYS = {
+    Bench.HANDOFF: "decisions",
+    Bench.RECOVERY: "actions",
+    Bench.EVIDENCE: "evidence",
+    Bench.DRIFT: "fields",
+}
+
+
+def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
+    truth = sorted(task.ground_truth.get(_TRUTH_KEYS[task.bench], []))
+    drop_every, hallucinate = _SIMULATED_BEHAVIOR[arm]
+    kept = {
+        item
+        for index, item in enumerate(truth, start=1)
+        if index % drop_every != 0
+    }
+    if hallucinate:
+        kept.add(f"hallucinated-{task.task_id}")
+    return kept
+
+
+def _score_task(task: BenchTask, answer: set[str]) -> float:
+    truth = set(task.ground_truth.get(_TRUTH_KEYS[task.bench], []))
+    if task.bench is Bench.HANDOFF:
+        return float(score_handoff(truth, answer)["f1"])
+    if task.bench is Bench.EVIDENCE:
+        return float(score_evidence(answer, truth)["f1"])
+    if task.bench is Bench.RECOVERY:
+        duplicates = len(answer - truth)
+        return float(
+            score_recovery(completed=answer & truth, expected=truth,
+                           duplicates=duplicates)["score"]
+        )
+    return float(score_drift(truth, answer)["similarity"])
+
+
+def run_simulated(
+    tasks: list[BenchTask], *, arms: tuple[str, ...] = ARMS
+) -> dict[str, Any]:
+    """Run the scripted simulated agent over tasks for each arm.
+
+    No model runs here. The report is labeled simulated, carries a
+    config fingerprint over task ids, benches, arms, and scripted
+    behavior so two reports are comparable only when fingerprints
+    match, and exists to check the instrument end to end before
+    any credentialed live run.
+    """
+    if not tasks:
+        raise ValueError("tasks must not be empty")
+    if not arms:
+        raise ValueError("arms must not be empty")
+    unknown = [arm for arm in arms if arm not in ARMS]
+    if unknown:
+        raise ValueError(f"unknown arms {unknown}; known arms are {list(ARMS)}")
+    config = {
+        "tasks": [[task.task_id, task.bench.value] for task in tasks],
+        "arms": list(arms),
+        "behavior": {arm: _SIMULATED_BEHAVIOR[arm] for arm in arms},
+        "simulated": True,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(config, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    arm_reports: dict[str, Any] = {}
+    for arm in arms:
+        per_task = {
+            task.task_id: _score_task(task, _simulated_answer(task, arm))
+            for task in tasks
+        }
+        arm_reports[arm] = {
+            "tasks": len(tasks),
+            "mean_score": sum(per_task.values()) / len(per_task),
+            "per_task": per_task,
+        }
+    return {
+        "simulated": True,
+        "note": "Simulated scripted agent; no model ran these tasks.",
+        "config_fingerprint": fingerprint,
+        "arms": arm_reports,
+    }

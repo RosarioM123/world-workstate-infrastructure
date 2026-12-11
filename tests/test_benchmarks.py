@@ -5,6 +5,8 @@ tasks; scores here are arithmetic on supplied id sets, labeled
 simulated wherever reported.
 """
 
+import pytest
+
 from world.benchmarks import (
     ARMS,
     Bench,
@@ -40,18 +42,20 @@ def test_validate_dataset_flags_duplicate_ids():
     assert any("duplicate" in problem for problem in problems)
 
 
-def test_validate_dataset_flags_empty_stages():
-    task = BenchTask(
-        task_id="x-1",
-        bench=Bench.HANDOFF,
-        domain="research",
-        prompt="do a thing",
-        stages=(),
-        ground_truth={},
-        failure_injection="none",
-    )
-    problems = validate_dataset([task])
-    assert any("stages" in problem for problem in problems)
+def test_empty_stages_rejected_at_construction():
+    # Stricter since Day 30 16:00: an invalid task cannot be
+    # constructed at all, instead of only being flagged later by
+    # validate_dataset.
+    with pytest.raises(ValueError):
+        BenchTask(
+            task_id="x-1",
+            bench=Bench.HANDOFF,
+            domain="research",
+            prompt="do a thing",
+            stages=(),
+            ground_truth={},
+            failure_injection="none",
+        )
 
 
 def test_arms_include_fair_baselines_not_only_world():
