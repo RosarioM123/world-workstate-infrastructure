@@ -360,7 +360,10 @@ def verify(
 
     ``check(receipt, payload)`` returning true moves the transaction to
     verified; false moves it to needs_review. A failed check is never
-    silently treated as success.
+    silently treated as success. The callback receives copies, so it
+    cannot mutate the stored receipt or payload. A callback that
+    raises proves nothing either way: the transaction moves to
+    needs_review with the error recorded, never to verified.
     """
     _require_str(actor, "actor")
     if not callable(check):
@@ -368,7 +371,17 @@ def verify(
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        ok = bool(check(record["receipt"], record["payload"]))
+        try:
+            ok = bool(
+                check(
+                    _deepcopy_state(record["receipt"]),
+                    _deepcopy_state(record["payload"]),
+                )
+            )
+        except Exception as e:  # noqa: BLE001 - a crashing check is unknown
+            record = _move(record, NEEDS_REVIEW)
+            record["review_reason"] = f"verification check raised: {e}"
+            return record
         return _move(record, VERIFIED if ok else NEEDS_REVIEW)
 
     return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
