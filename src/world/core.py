@@ -129,6 +129,50 @@ def _utcnow() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _require_string_keys(state: dict[str, Any]) -> None:
+    """Reject non-string dict keys anywhere in ``state``.
+
+    ``json.dumps`` silently stringifies int, bool, None, and float
+    keys, so ``update({1: "a"})`` used to commit ``{"1": "a"}``
+    with no error: the stored document was not the document the
+    caller wrote, and a later ``{"1": ...}`` update overwrote the
+    coerced entry as if it were the same field. Worse, dot paths
+    do not resolve against non-string keys, so ``encrypt_fields``
+    skipped an int-keyed secret as absent and returned plaintext.
+    JSON object keys are strings by definition and the state type
+    is ``dict[str, Any]``, so coercion was never a contract;
+    callers stringify keys where the meaning is known.
+
+    Iterative with a visited set, like the Day 28 deep copy: a
+    deep-but-storable state must not trip this walk, and shared
+    or cyclic structures terminate (a cycle still fails in
+    ``json.dumps`` as before). Raises :class:`ValueError` naming
+    the offending key type (Day 30).
+    """
+    seen: set[int] = set()
+    stack: list[Any] = [state]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if type(key) is not str and not isinstance(key, str):
+                    # ValueError, not TypeError: it is the established
+                    # client-error type for an unserializable state
+                    # (non-finite floats raise it too), and the HTTP
+                    # layer maps it to a clean 400.
+                    raise ValueError(
+                        "state keys must be strings, got "
+                        f"{type(key).__name__} key {key!r:.80}"
+                    )
+                if isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(item for item in node if isinstance(item, (dict, list)))
+
+
 def _canonical(state: dict[str, Any]) -> str:
     """Canonical JSON text for a state: sorted keys, no whitespace.
 
@@ -137,7 +181,10 @@ def _canonical(state: dict[str, Any]) -> str:
     encoder (the limit differs per interpreter: 3.11 trips below
     1500 levels, 3.12 near 10000). Callers map that to a clean
     client error; it must never escape as a raw RecursionError.
+    Non-string keys are rejected first (see
+    :func:`_require_string_keys`); they are never coerced.
     """
+    _require_string_keys(state)
     try:
         return json.dumps(
             state,
@@ -1448,6 +1495,10 @@ class World:
             raise ValueError("master key must be at least 16 bytes")
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
+        # Dot paths cannot resolve against non-string keys; without
+        # this check an int-keyed secret is skipped as absent and
+        # returned as plaintext (Day 30).
+        _require_string_keys(state)
         if isinstance(fields, (str, bytes)):
             raise TypeError("fields must not be a string or bytes")
         field_list = list(fields)
@@ -1618,6 +1669,7 @@ class World:
         master = _require_bytes_like(master_key, "master_key")
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
+        _require_string_keys(state)
         out = _deepcopy_state(state)
 
         # Explicit stack, not recursion: a storable state can nest past

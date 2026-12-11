@@ -501,3 +501,76 @@ def test_update_many_on_deep_current_tip_never_appends_half_state(tmp_path):
         assert seqs == [3]
         assert w.state() == {"n": 2}
     assert w.verify() is True
+
+
+# Day 30: non-string dict keys must not be silently coerced.
+# json.dumps stringifies int/bool/None/float keys, so update({1: "a"})
+# used to commit {"1": "a"} with no error, and encrypt_fields on an
+# int-keyed secret skipped the field as absent and returned plaintext.
+
+
+@pytest.mark.parametrize(
+    "bad_state",
+    [
+        {1: "a"},
+        {True: "a"},
+        {None: "a"},
+        {1.5: "a"},
+        {(1, 2): "a"},
+        {"x": {1: "a"}},
+        {"x": [{1: "a"}]},
+        {1: "a", "1": "b"},
+    ],
+)
+def test_update_rejects_non_string_keys(tmp_path, bad_state):
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError, match="keys must be strings"):
+        w.update(bad_state, actor="a")
+    assert w.version == 0  # nothing appended
+    assert w.state() == {}
+
+
+def test_update_many_rejects_non_string_keys_atomically(tmp_path):
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError, match="keys must be strings"):
+        w.update_many([{"ok": 1}, {1: "a"}], actor="a")
+    assert w.version == 0  # validated before the transaction opens
+
+
+def test_numeric_looking_string_keys_still_commit(tmp_path):
+    w = make_world(tmp_path)
+    assert w.update({"1": "a", "true": "b", "null": "c"}, actor="a") == 1
+    assert w.state() == {"1": "a", "true": "b", "null": "c"}
+
+
+def test_encrypt_fields_rejects_non_string_keys(tmp_path):
+    # The dangerous shape: field "1" does not resolve against the
+    # int key 1, so the secret used to come back as plaintext with
+    # no key records and no error.
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError, match="keys must be strings"):
+        w.encrypt_fields(b"k" * 32, {1: "secret"}, ["1"])
+
+
+def test_decrypt_fields_rejects_non_string_keys(tmp_path):
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError, match="keys must be strings"):
+        w.decrypt_fields(b"k" * 32, {"x": {1: "a"}})
+
+
+def test_string_key_check_is_iterative_on_deep_states(tmp_path):
+    # The key walk must not recurse: a deep string-keyed state is
+    # judged by the same depth rules as before (clean ValueError
+    # where the interpreter encoder trips, commit where it does not).
+    w = make_world(tmp_path)
+    deep: object = 1
+    for _ in range(1200):
+        deep = {"a": deep}
+    try:
+        seq = w.update({"x": deep}, actor="a")
+    except RecursionError:
+        pytest.fail("update() raised a raw RecursionError")
+    except ValueError as e:
+        assert "nested too deeply" in str(e)
+    else:
+        assert seq == 1
