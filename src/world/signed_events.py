@@ -286,6 +286,10 @@ def verify_chain(
     from a trusted record to detect a cut tail.
     """
     failures: list[str] = []
+    # Last key that verified per actor, tried first next time:
+    # without it, every historical event pays a failed verification
+    # against the current key before reaching its retired key.
+    last_good_key: dict[str, str] = {}
     if expected_length is not None and len(events) != expected_length:
         failures.append(
             f"chain length {len(events)} does not match expected {expected_length}"
@@ -302,11 +306,20 @@ def verify_chain(
             failures.append(f"{label}: actor is revoked")
         elif not actor.all_public_key_hexes:
             failures.append(f"{label}: actor has no registered public key")
-        elif not any(
-            verify_event(event, bytes.fromhex(key))
-            for key in actor.all_public_key_hexes
-        ):
-            failures.append(f"{label}: signature does not verify")
+        else:
+            keys = list(actor.all_public_key_hexes)
+            cached = last_good_key.get(event.actor_id)
+            if cached in keys:
+                keys.remove(cached)
+                keys.insert(0, cached)
+            verified_with = next(
+                (key for key in keys if verify_event(event, bytes.fromhex(key))),
+                None,
+            )
+            if verified_with is None:
+                failures.append(f"{label}: signature does not verify")
+            else:
+                last_good_key[event.actor_id] = verified_with
         expected_prev = event.event_hash
     if expected_tip is not None and expected_prev != expected_tip.lower():
         failures.append("chain tip does not match the expected tip (truncated?)")
