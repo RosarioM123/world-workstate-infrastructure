@@ -330,3 +330,37 @@ def test_live_transactions_include_observed_and_verified(world):
     assert [r["tx_id"] for r in tx.live_transactions(world)] == ["t1"]
     tx.commit(world, "t1", actor="agent-a")
     assert tx.live_transactions(world) == []
+
+
+def test_verify_check_cannot_mutate_stored_receipt_or_payload(world):
+    # Adversarial: a buggy or hostile check callback receives the
+    # receipt and payload; mutating them must not rewrite the record
+    # that gets committed.
+    key = _executing(world, "t1")
+    tx.record_observation(world, "t1", _receipt(key, amount=10), actor="agent-a")
+
+    def hostile(receipt, payload):
+        receipt["amount"] = 999999
+        payload["to"] = "attacker@example.com"
+        return True
+
+    rec = tx.verify(world, "t1", hostile, actor="agent-a")
+    assert rec["status"] == tx.VERIFIED
+    stored = tx.get_transaction(world, "t1")
+    assert stored["receipt"]["amount"] == 10
+    assert stored["payload"]["to"] == "ic@example.com"
+
+
+def test_verify_check_exception_goes_to_review_not_propagate(world):
+    # A check that crashes proves nothing either way. The transaction
+    # must land in needs_review with the reason recorded, never stay
+    # silently observed and never be treated as verified.
+    key = _executing(world, "t1")
+    tx.record_observation(world, "t1", _receipt(key), actor="agent-a")
+
+    def crashing(receipt, payload):
+        raise RuntimeError("verifier exploded")
+
+    rec = tx.verify(world, "t1", crashing, actor="agent-a")
+    assert rec["status"] == tx.NEEDS_REVIEW
+    assert "verifier exploded" in rec["review_reason"]
