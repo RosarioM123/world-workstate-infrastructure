@@ -396,3 +396,56 @@ def test_reconcile_all_classifies_every_executing_transaction(world):
 def test_reconcile_all_empty_world_is_empty_report(world):
     report = tx.reconcile_all(world, lambda key: None, actor="agent-b")
     assert report == {"observed": [], "retryable": [], "unknown": [], "skipped": []}
+
+
+# --- crash-recovery hardening: timestamps, staleness, attempt caps ---------
+
+
+def test_records_carry_timestamps(world):
+    rec = _proposed(world)
+    assert rec["created_at"] > 0
+    assert rec["updated_at"] >= rec["created_at"]
+    tx.authorize(world, "t1", actor="agent-a")
+    tx.begin_execution(world, "t1", actor="agent-a")
+    stored = tx.get_transaction(world, "t1")
+    assert stored["executing_since"] >= stored["created_at"]
+    assert stored["updated_at"] >= stored["executing_since"]
+
+
+def test_stale_executing_finds_crashed_executors(world):
+    import time
+
+    _executing(world, "crashed")
+    _executing(world, "fresh")
+    now = time.time()
+    stale = tx.stale_executing(world, max_age_seconds=60, now=now + 3600)
+    assert {r["tx_id"] for r in stale} == {"crashed", "fresh"}
+    assert all(r["age_seconds"] > 3500 for r in stale)
+    assert tx.stale_executing(world, max_age_seconds=7200, now=now + 3600) == []
+
+
+def test_stale_executing_rejects_bad_max_age(world):
+    with pytest.raises((TypeError, ValueError)):
+        tx.stale_executing(world, max_age_seconds=-1)
+    with pytest.raises((TypeError, ValueError)):
+        tx.stale_executing(world, max_age_seconds="60")
+
+
+def test_attempt_cap_escalates_to_review_instead_of_retrying_forever(world):
+    _proposed(world, "t1", payload={"to": "x@example.com", "max_attempts": 1})
+    tx.authorize(world, "t1", actor="agent-a")
+    tx.begin_execution(world, "t1", actor="agent-a")
+    # Crash, reconcile finds no receipt: back to authorized, one attempt used.
+    assert tx.reconcile(world, "t1", lambda key: None, actor="agent-b") == "retryable"
+    with pytest.raises(tx.TransactionError):
+        tx.begin_execution(world, "t1", actor="agent-a")
+    stored = tx.get_transaction(world, "t1")
+    assert stored["status"] == tx.NEEDS_REVIEW
+    assert "max_attempts" in stored["review_reason"]
+    assert stored["attempts"] == 1
+
+
+def test_max_attempts_must_be_positive_int(world):
+    for bad in (0, -1, 1.5, "3", True):
+        with pytest.raises((TypeError, ValueError)):
+            _proposed(world, f"t-{bad}", payload={"max_attempts": bad})
