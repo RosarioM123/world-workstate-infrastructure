@@ -37,10 +37,10 @@ __all__ = [
     "GENESIS_PREV_HASH",
     "ChainReport",
     "SignedEvent",
-    "sign_event",
-    "verify_chain",
     "append_event",
     "load_events",
+    "sign_event",
+    "verify_chain",
     "verify_event",
 ]
 
@@ -104,7 +104,7 @@ class SignedEvent:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SignedEvent:
         if not isinstance(data, dict):
-            raise ValueError("signed event record must be a dict")
+            raise TypeError("signed event record must be a dict")
         required = (
             "actor_id",
             "event_type",
@@ -140,7 +140,7 @@ def sign_event(
     timestamp: str,
 ) -> SignedEvent:
     if not isinstance(payload, dict):
-        raise ValueError("payload must be a dict")
+        raise TypeError("payload must be a dict")
     message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
     public_key = ed25519.publickey(secret_key)
     signature = ed25519.signature(message, secret_key, public_key)
@@ -204,7 +204,7 @@ def load_events(world: Any) -> list[SignedEvent]:
     """Load the persisted signed-event log from WORLD state."""
     raw = world.state().get(EVENTS_KEY, [])
     if not isinstance(raw, list):
-        raise ValueError(f"document key {EVENTS_KEY!r} is not a list")
+        raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
     return [SignedEvent.from_dict(entry) for entry in raw]
 
 
@@ -230,7 +230,7 @@ def append_event(
         doc, version = world.read()
         raw = doc.get(EVENTS_KEY, [])
         if not isinstance(raw, list):
-            raise ValueError(f"document key {EVENTS_KEY!r} is not a list")
+            raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
         prev_hash = (
             SignedEvent.from_dict(raw[-1]).event_hash if raw else GENESIS_PREV_HASH
         )

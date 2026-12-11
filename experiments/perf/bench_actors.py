@@ -36,9 +36,7 @@ def main() -> None:
 
     sk = bytes(range(32))
     pk = ed25519.publickey(sk)
-    registry.register(
-        Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=pk.hex())
-    )
+    registry.register(Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=pk.hex()))
     _time(
         "sign_event",
         lambda: sign_event(

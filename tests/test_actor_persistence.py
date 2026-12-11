@@ -6,7 +6,14 @@ without detection by chain verification plus a signed tip.
 """
 
 from world import World, ed25519
-from world.actors import Actor, ActorRegistry, Permission, Role, load_registry, save_registry
+from world.actors import (
+    Actor,
+    ActorRegistry,
+    Permission,
+    Role,
+    load_registry,
+    save_registry,
+)
 from world.signed_events import append_event, load_events, verify_chain
 
 SK_A = bytes(range(32))

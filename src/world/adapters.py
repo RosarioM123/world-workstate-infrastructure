@@ -59,14 +59,12 @@ def _mutate_section(
         doc, version = world.read()
         section = doc.get(key, {})
         if not isinstance(section, dict):
-            raise ValueError(f"document key {key!r} is not a mapping")
+            raise TypeError(f"document key {key!r} is not a mapping")
         new_section, result = change(_deepcopy_state(section))
         new_doc = dict(doc)
         new_doc[key] = new_section
         try:
-            world.update(
-                new_doc, actor=actor, note=note, expected_version=version
-            )
+            world.update(new_doc, actor=actor, note=note, expected_version=version)
         except ConflictError as exc:
             last_error = exc
             continue
@@ -100,7 +98,7 @@ class LangGraphCheckpointer:
     ) -> dict[str, Any]:
         thread_id = _thread_id(config)
         if not isinstance(checkpoint, dict):
-            raise ValueError("checkpoint must be a dict")
+            raise TypeError("checkpoint must be a dict")
         stored = _deepcopy_state(checkpoint)
         checkpoint_id = stored.get("id") or uuid.uuid4().hex
         stored["id"] = checkpoint_id
@@ -219,13 +217,15 @@ class LettaMemoryAdapter:
 
     @staticmethod
     def _validate_block(label: Any, value: Any, limit: Any) -> dict[str, Any]:
-        if not isinstance(label, str) or not label:
-            raise ValueError("block label must be a nonempty string")
+        if not isinstance(label, str):
+            raise TypeError("block label must be a string")
+        if not label:
+            raise ValueError("block label must be nonempty")
         if not isinstance(value, str):
-            raise ValueError("block value must be a string")
+            raise TypeError("block value must be a string")
         if limit is not None:
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-                raise ValueError("block limit must be a nonnegative int or None")
+                raise TypeError("block limit must be a nonnegative int or None")
             if len(value) > limit:
                 raise ValueError(
                     f"block {label!r} value length {len(value)} exceeds limit {limit}"

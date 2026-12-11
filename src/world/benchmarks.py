@@ -89,11 +89,7 @@ def _precision_recall_f1(expected: set[str], actual: set[str]) -> dict[str, Any]
     hits = len(expected & actual)
     precision = hits / len(actual) if actual else 0.0
     recall = hits / len(expected) if expected else 0.0
-    f1 = (
-        2 * precision * recall / (precision + recall)
-        if precision + recall
-        else 0.0
-    )
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     return {"precision": precision, "recall": recall, "f1": f1, "hits": hits}
 
 

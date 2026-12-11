@@ -78,7 +78,7 @@ def test_duplicate_registration_is_rejected():
 def test_actor_id_must_be_nonempty_string():
     with pytest.raises(ValueError):
         Actor("", roles={Role.VIEWER})
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         Actor(123, roles={Role.VIEWER})  # type: ignore[arg-type]
 
 

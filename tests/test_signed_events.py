@@ -18,12 +18,8 @@ PK_B = ed25519.publickey(SK_B)
 
 def _registry() -> ActorRegistry:
     reg = ActorRegistry()
-    reg.register(
-        Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_A.hex())
-    )
-    reg.register(
-        Actor("bob", roles={Role.APPROVER}, public_key_hex=PK_B.hex())
-    )
+    reg.register(Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_A.hex()))
+    reg.register(Actor("bob", roles={Role.APPROVER}, public_key_hex=PK_B.hex()))
     return reg
 
 

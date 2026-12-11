@@ -7,7 +7,7 @@ from world.actors import Actor, ActorRegistry, Permission, Role
 
 
 def test_string_roles_are_rejected_not_coerced():
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         Actor("alice", roles={"admin"})  # type: ignore[arg-type]
 
 
@@ -40,9 +40,9 @@ def test_registry_from_dict_rejects_duplicate_ids():
 
 
 def test_registry_from_dict_rejects_wrong_shape():
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         ActorRegistry.from_dict({"actors": "alice"})
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         ActorRegistry.from_dict([])  # type: ignore[arg-type]
 
 
@@ -57,9 +57,7 @@ def test_whitespace_only_actor_id_is_rejected():
 
 
 def test_revoked_flag_in_record_strips_permissions():
-    actor = Actor.from_dict(
-        {"actor_id": "root", "roles": ["admin"], "revoked": True}
-    )
+    actor = Actor.from_dict({"actor_id": "root", "roles": ["admin"], "revoked": True})
     assert actor.permissions == frozenset()
 
 

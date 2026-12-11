@@ -321,7 +321,9 @@ def authorize(
     if approver is not None:
         _require_str(approver, "approver")
     if registry is not None:
-        registry.require(approver if approver is not None else actor, Permission.APPROVE)
+        registry.require(
+            approver if approver is not None else actor, Permission.APPROVE
+        )
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:

@@ -29,13 +29,13 @@ from enum import Enum
 from typing import Any
 
 __all__ = [
+    "REGISTRY_KEY",
+    "ROLE_PERMISSIONS",
     "Actor",
     "ActorRegistry",
     "Permission",
     "PermissionDenied",
     "Role",
-    "REGISTRY_KEY",
-    "ROLE_PERMISSIONS",
     "load_registry",
     "save_registry",
 ]
@@ -88,12 +88,14 @@ class Actor:
     revoked: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.actor_id, str) or not self.actor_id.strip():
-            raise ValueError("actor_id must be a nonempty string")
+        if not isinstance(self.actor_id, str):
+            raise TypeError("actor_id must be a string")
+        if not self.actor_id.strip():
+            raise ValueError("actor_id must be nonempty")
         roles = frozenset(self.roles)
         for role in roles:
             if not isinstance(role, Role):
-                raise ValueError(f"roles must be Role values, got {role!r}")
+                raise TypeError(f"roles must be Role values, got {role!r}")
         object.__setattr__(self, "roles", roles)
         if self.public_key_hex is not None:
             try:
@@ -123,7 +125,7 @@ class Actor:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Actor:
         if not isinstance(data, dict):
-            raise ValueError("actor record must be a dict")
+            raise TypeError("actor record must be a dict")
         if "actor_id" not in data:
             raise ValueError("actor record is missing actor_id")
         return cls(
@@ -177,8 +179,7 @@ class ActorRegistry:
             )
         if actor.revoked:
             raise PermissionDenied(
-                f"actor {actor_id!r} is revoked; "
-                f"permission {permission.value!r} denied"
+                f"actor {actor_id!r} is revoked; permission {permission.value!r} denied"
             )
         if permission not in actor.permissions:
             raise PermissionDenied(
@@ -199,7 +200,7 @@ class ActorRegistry:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActorRegistry:
         if not isinstance(data, dict) or not isinstance(data.get("actors"), list):
-            raise ValueError("registry record must be {'actors': [...]}")
+            raise TypeError("registry record must be {'actors': [...]}")
         registry = cls()
         for entry in data["actors"]:
             registry.register(Actor.from_dict(entry))

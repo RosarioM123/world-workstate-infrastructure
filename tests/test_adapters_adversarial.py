@@ -41,7 +41,7 @@ def test_missing_thread_id_is_rejected(world):
 
 def test_non_dict_checkpoint_is_rejected(world):
     saver = LangGraphCheckpointer(world)
-    with pytest.raises(ValueError, match="checkpoint must be a dict"):
+    with pytest.raises(TypeError, match="checkpoint must be a dict"):
         saver.put(_config(), "not-a-dict", {})  # type: ignore[arg-type]
 
 
@@ -70,11 +70,11 @@ def test_letta_import_is_atomic_on_bad_block(world):
 
 def test_letta_bool_limit_is_rejected(world):
     memory = LettaMemoryAdapter(world)
-    with pytest.raises(ValueError, match="limit"):
+    with pytest.raises(TypeError, match="limit"):
         memory.put_block("persona", "p", limit=True)  # type: ignore[arg-type]
 
 
 def test_letta_non_string_value_is_rejected(world):
     memory = LettaMemoryAdapter(world)
-    with pytest.raises(ValueError, match="value must be a string"):
+    with pytest.raises(TypeError, match="value must be a string"):
         memory.put_block("persona", 42)  # type: ignore[arg-type]
