@@ -39,6 +39,8 @@ __all__ = [
     "SignedEvent",
     "sign_event",
     "verify_chain",
+    "append_event",
+    "load_events",
     "verify_event",
 ]
 
@@ -193,3 +195,64 @@ def verify_chain(events: list[SignedEvent], registry: ActorRegistry) -> ChainRep
             failures.append(f"{label}: signature does not verify")
         expected_prev = event.event_hash
     return ChainReport(ok=not failures, checked=len(events), failures=failures)
+
+
+EVENTS_KEY = "signed_events"
+
+
+def load_events(world: Any) -> list[SignedEvent]:
+    """Load the persisted signed-event log from WORLD state."""
+    raw = world.state().get(EVENTS_KEY, [])
+    if not isinstance(raw, list):
+        raise ValueError(f"document key {EVENTS_KEY!r} is not a list")
+    return [SignedEvent.from_dict(entry) for entry in raw]
+
+
+def append_event(
+    world: Any,
+    *,
+    actor_id: str,
+    secret_key: bytes,
+    event_type: str,
+    payload: dict[str, Any],
+    timestamp: str,
+) -> SignedEvent:
+    """Sign and append one event to the persisted log.
+
+    The previous hash is read from the current log tip inside the
+    same optimistic-concurrency write, so concurrent appends retry
+    against the new tip instead of forking the chain silently.
+    """
+    from .core import ConflictError
+
+    last_error: ConflictError | None = None
+    for _ in range(8):
+        doc, version = world.read()
+        raw = doc.get(EVENTS_KEY, [])
+        if not isinstance(raw, list):
+            raise ValueError(f"document key {EVENTS_KEY!r} is not a list")
+        prev_hash = (
+            SignedEvent.from_dict(raw[-1]).event_hash if raw else GENESIS_PREV_HASH
+        )
+        event = sign_event(
+            actor_id=actor_id,
+            secret_key=secret_key,
+            event_type=event_type,
+            payload=payload,
+            prev_hash=prev_hash,
+            timestamp=timestamp,
+        )
+        new_doc = dict(doc)
+        new_doc[EVENTS_KEY] = [*raw, event.to_dict()]
+        try:
+            world.update(
+                new_doc,
+                actor=actor_id,
+                note=f"signed event {event_type}",
+                expected_version=version,
+            )
+        except ConflictError as exc:
+            last_error = exc
+            continue
+        return event
+    raise ConflictError("signed event log stayed contended") from last_error
