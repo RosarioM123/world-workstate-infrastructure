@@ -1,0 +1,80 @@
+"""Adversarial adapter cases: mutation isolation, bad shapes, atomicity."""
+
+import pytest
+
+from world import World
+from world.adapters import LangGraphCheckpointer, LettaMemoryAdapter
+
+
+@pytest.fixture()
+def world(tmp_path):
+    return World("adapters-adv", dir=tmp_path)
+
+
+def _config(thread="t1"):
+    return {"configurable": {"thread_id": thread}}
+
+
+def test_mutating_returned_checkpoint_does_not_corrupt_store(world):
+    saver = LangGraphCheckpointer(world)
+    saver.put(_config(), {"id": "cp1", "channel_values": {"n": 1}}, {})
+    got = saver.get_tuple(_config())
+    got["checkpoint"]["channel_values"]["n"] = 999
+    assert saver.get_tuple(_config())["checkpoint"]["channel_values"]["n"] == 1
+
+
+def test_mutating_input_after_put_does_not_corrupt_store(world):
+    saver = LangGraphCheckpointer(world)
+    checkpoint = {"id": "cp1", "channel_values": {"n": 1}}
+    saver.put(_config(), checkpoint, {})
+    checkpoint["channel_values"]["n"] = 999
+    assert saver.get_tuple(_config())["checkpoint"]["channel_values"]["n"] == 1
+
+
+def test_missing_thread_id_is_rejected(world):
+    saver = LangGraphCheckpointer(world)
+    with pytest.raises(ValueError, match="thread_id"):
+        saver.put({"configurable": {}}, {"id": "cp1"}, {})
+    with pytest.raises(ValueError, match="thread_id"):
+        saver.get_tuple({})
+
+
+def test_non_dict_checkpoint_is_rejected(world):
+    saver = LangGraphCheckpointer(world)
+    with pytest.raises(ValueError, match="checkpoint must be a dict"):
+        saver.put(_config(), "not-a-dict", {})  # type: ignore[arg-type]
+
+
+def test_reput_same_id_replaces_not_duplicates(world):
+    saver = LangGraphCheckpointer(world)
+    saver.put(_config(), {"id": "cp1", "v": 1}, {})
+    saver.put(_config(), {"id": "cp1", "v": 2}, {})
+    listed = list(saver.list(_config()))
+    assert len(listed) == 1
+    assert listed[0]["checkpoint"]["v"] == 2
+
+
+def test_letta_import_is_atomic_on_bad_block(world):
+    memory = LettaMemoryAdapter(world)
+    memory.put_block("persona", "original", limit=100)
+    with pytest.raises(ValueError):
+        memory.import_blocks(
+            [
+                {"label": "human", "value": "h", "limit": 100},
+                {"label": "bad", "value": "x" * 5, "limit": 1},
+            ]
+        )
+    assert memory.get_block("human") is None
+    assert memory.get_block("persona")["value"] == "original"
+
+
+def test_letta_bool_limit_is_rejected(world):
+    memory = LettaMemoryAdapter(world)
+    with pytest.raises(ValueError, match="limit"):
+        memory.put_block("persona", "p", limit=True)  # type: ignore[arg-type]
+
+
+def test_letta_non_string_value_is_rejected(world):
+    memory = LettaMemoryAdapter(world)
+    with pytest.raises(ValueError, match="value must be a string"):
+        memory.put_block("persona", 42)  # type: ignore[arg-type]
