@@ -7,6 +7,27 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Bet 1 O1 transaction hardening and evidence freshness (2026-12-11,
+  Mission Day 30, 10:00 ramp session, suite 966 to 1012):
+  `world.receipts` (in-memory and SQLite receipt stores, first
+  receipt wins, conflicts loud, explicit retention pruning),
+  `transactions.reconcile_all` batch crash-recovery procedure with
+  classified report, `world.sagas` (multi-step actions, reverse-order
+  compensation plan, idempotent compensation proposal,
+  uncompensatable steps named), transaction timestamps with
+  `stale_executing` detection, payload `max_attempts` caps escalating
+  to needs_review, per-record audit history, outcome-less receipts
+  rejected, verify callback isolated from the stored record, and
+  the continuation packet now carries observed and verified
+  transactions. Evidence gains `observed_at`/`valid_until`;
+  `world.freshness` classifies fresh/stale/unknown and names claims
+  needing re-verification with the decisions resting on them; the
+  packet surfaces stale evidence ids and triggers. Guide:
+  `docs/TRANSACTIONS.md`. Measured costs in
+  `experiments/perf/RESULTS.md`, including the O(n^2) batch
+  reconciliation limit.
+
+### Added
 - Strategic Research Sprint report (2026-12-08, Mission Day 27,
   07:00 session, Issue #38): `docs/STRATEGIC_RESEARCH_SPRINT_REPORT.md`,
   five tracks, one comprehensive report for Rosario's review. Synthesizes

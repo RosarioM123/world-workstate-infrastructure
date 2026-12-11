@@ -2581,3 +2581,26 @@ a 100-key state and 1.55 ms on 1000 keys (4000 nodes), linear;
 canonicalization of that 1000-key state totals about 2.34 ms.
 Next: Rosario's review of the report (Issue #38), then the O1
 implementation issue and the benchmark dataset design.
+
+## Day 30 10:00 ramp session - 2026-12-11 (Bet 1 O1 + freshness)
+
+Issue #38 decided under Rosario's delegation: report approved, O1
+first. Queue worked test-first, 30 commits: packet carries observed
+and verified transactions (they were invisible to successors);
+verify callback gets copies and a crashing check lands in
+needs_review; world.receipts in-memory and SQLite stores (first
+receipt wins, conflict raises, original preserved, prune_before
+retention); reconcile_all classified batch report; transaction
+timestamps, stale_executing, max_attempts escalation, audit
+history; world.sagas with reverse-order compensation; outcome-less
+receipts rejected on both observe and reconcile paths; simulated
+external crash-recovery tests (no duplicate execution at any crash
+point); bench script and measured costs (reconcile_all 100 executing
+700 ms, O(n^2) in records, recorded as the scaling limit);
+docs/TRANSACTIONS.md. Then build order item 2 started: evidence
+observed_at/valid_until, world.freshness classification and
+re-verification triggers, packet surfaces stale evidence. Suite
+966 to 1012, ruff and mypy clean (2 pre-existing DTZ001 in
+test_sdk.py under local ruff, as before). Next: LangGraph and Letta
+adapters, then signed events and per-actor RBAC; benchmark dataset
+design alongside.

@@ -4,7 +4,7 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-11** (Mission Day 30 07:00 session: CI run
+**Updated 2026-12-11** (Mission Day 30 10:00 ramp session: Bet 1 O1 landed, receipt store (in-memory and SQLite), reconcile_all batch procedure, sagas with reverse-order compensation, transaction timestamps, stale detection, attempt caps, audit history, packet carries observed/verified transactions, evidence freshness with re-verification triggers in the packet, suite 966 to 1012. Before it, the Mission Day 30 07:00 session: CI run
 48678310725 on the Day 29 tip completed success; non-string
 state keys are rejected instead of silently coerced, so
 update({1: "a"}) no longer commits {"1": "a"} and
@@ -61,8 +61,8 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 966 passing, 0 failing (full suite run locally
-2026-12-11, Python 3.12.3; the Day 30 07:00 session added 13
+**Tests:** 1012 passing, 0 failing (full suite run locally
+2026-12-11, Python 3.12.3; the Day 30 10:00 ramp session added 46 tests (receipt store, sagas, freshness, crash recovery, batch reconciliation, attempt caps, audit history). The Day 30 07:00 session added 13
 tests pinning non-string key rejection (parametrized key types
 top-level and nested, batch atomicity, encrypt/decrypt
 rejection, numeric-looking string keys, deep state). The Day 29
