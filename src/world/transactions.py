@@ -500,3 +500,48 @@ def reconcile(
 
     _mutate(w, tx_id, actor, f"reconcile transaction {tx_id}", absent)
     return "retryable"
+
+
+def reconcile_all(
+    world: World | str,
+    lookup: Callable[[str], dict[str, Any] | None],
+    *,
+    actor: str,
+) -> dict[str, list[str]]:
+    """Reconcile every executing transaction; return a classified report.
+
+    This is the procedure a successor agent runs after a crash: it
+    inspects every transaction left in ``executing`` and resolves each
+    against the external receipt record (see :func:`reconcile` for the
+    per-transaction semantics). One transaction's unreachable external
+    record does not stop the others; it lands in ``unknown`` and
+    ``needs_review``. Transactions not in ``executing`` are listed
+    under ``skipped`` and left untouched. Nothing here re-executes an
+    external action: ``retryable`` only means the record is back in
+    ``authorized`` for a deliberate retry by the caller.
+    """
+    _require_str(actor, "actor")
+    if not callable(lookup):
+        raise TypeError("lookup must be callable")
+    w = _coerce_world(world)
+    report: dict[str, list[str]] = {
+        "observed": [],
+        "retryable": [],
+        "unknown": [],
+        "skipped": [],
+    }
+    for record in list_transactions(w):
+        tx_id = str(record["tx_id"])
+        if record["status"] != EXECUTING:
+            report["skipped"].append(tx_id)
+            continue
+        try:
+            classification = reconcile(w, tx_id, lookup, actor=actor)
+        except TransactionError:
+            # Raced with another reconciler or executor between the
+            # listing and the per-transaction check. The other writer
+            # owns the outcome now; report it as skipped, not unknown.
+            report["skipped"].append(tx_id)
+            continue
+        report[classification].append(tx_id)
+    return report
