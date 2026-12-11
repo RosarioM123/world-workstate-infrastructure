@@ -122,3 +122,11 @@ def test_future_dated_evidence_is_unknown_not_fresh():
     )
     report = freshness.evidence_freshness(state, now=NOW)
     assert report[0]["status"] == "unknown"
+
+
+def test_packet_surfaces_stale_evidence_and_triggers():
+    from world.handoff import packet_from_state
+
+    packet = packet_from_state(_state(), state_version=1, now=NOW)
+    assert packet["stale_evidence"] == ["ev-stale"]
+    assert [t["claim_id"] for t in packet["reverification_triggers"]] == ["c1", "c3"]
