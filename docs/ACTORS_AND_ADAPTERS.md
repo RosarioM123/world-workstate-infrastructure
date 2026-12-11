@@ -89,3 +89,32 @@ per write.
 
 `examples/actors_signed_events.py` exercises all four modules in
 one pass and is pinned by `tests/test_example_actors.py`.
+
+## Key rotation, tip pinning, hardening (Day 30, 16:00)
+
+`registry.rotate_key(actor_id, new_public_key_hex)` retires the
+current key into `previous_public_key_hexes`; historical events
+signed with a retired key still verify, and revocation still
+fails every event. `make_rotation_certificate` /
+`verify_rotation_certificate` let the old key holder sign the
+rotation so a third party can check it was authorized by the old
+key, not merely asserted by whoever holds the registry. A
+certificate does not prove the old key was not already stolen;
+that is the revocation case.
+
+A chain alone cannot prove it was not truncated.
+`verify_chain(..., expected_tip=..., expected_length=...)` pins
+the tip and length from a trusted record; a cut tail then fails
+by name.
+
+Signed-event payloads are strict JSON, copied at construction:
+non-string keys (whose canonical encoding collided with the
+string form), NaN/Infinity, tuples, and non-JSON values are
+rejected, and mutating the caller's dict after signing cannot
+change the event. Actor records reject coercion: `revoked` must
+be a bool, roles a list of role names, unknown keys fail.
+
+`world.benchmarks.run_simulated` runs a scripted, deliberately
+imperfect agent over the seed tasks for each arm and returns a
+report labeled simulated with a config fingerprint. No model
+runs; it checks the instrument end to end only.
