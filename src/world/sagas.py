@@ -1,0 +1,261 @@
+"""Sagas: multi-step external actions with compensation.
+
+A saga is an ordered set of transactions (see
+:mod:`world.transactions`), each step optionally declaring the
+compensating action that undoes it. The saga record lives under the
+reserved ``"sagas"`` document key; each step is a normal transaction,
+so every step keeps the full lifecycle, idempotency, and
+reconciliation semantics.
+
+When a step fails (aborted or needs_review) after earlier steps
+completed, :func:`plan_compensation` lists the compensations for the
+completed steps in reverse order, and :func:`begin_compensation`
+proposes them as ordinary transactions. Compensation is never
+executed by this module: a compensation is an external action like
+any other and goes through authorization and execution explicitly.
+A completed step with no declared compensation is reported as
+uncompensatable, never silently skipped: some actions cannot be
+undone, and the record says so.
+
+Limits: steps are proposed sequentially, not atomically; a crash
+mid-creation can leave some step transactions proposed without a
+saga record. Step tx_ids are checked for collisions before any
+proposal, and the saga record is written last, so a partial creation
+is detectable (step payloads carry the saga_id) and safe to retry
+under a new saga_id after aborting the orphaned steps.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from . import transactions as tx
+from .core import ConflictError, World, _deepcopy_state
+
+SAGA_KEY = "sagas"
+
+_COMPLETED = frozenset({tx.OBSERVED, tx.VERIFIED, tx.COMMITTED})
+_FAILED = frozenset({tx.ABORTED, tx.NEEDS_REVIEW})
+
+
+class SagaError(Exception):
+    """A saga definition or operation was rejected."""
+
+
+def _records(doc: dict[str, Any]) -> dict[str, Any]:
+    raw = doc.get(SAGA_KEY, {})
+    if not isinstance(raw, dict):
+        raise SagaError(f"document key {SAGA_KEY!r} is not a mapping")
+    return raw
+
+
+def _validate_steps(steps: Any) -> list[dict[str, Any]]:
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("steps must be a non-empty list")
+    seen: set[str] = set()
+    clean: list[dict[str, Any]] = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise TypeError(f"step {i} must be a dict")
+        tx_id, kind, payload = step.get("tx_id"), step.get("kind"), step.get("payload")
+        if not isinstance(tx_id, str) or not tx_id:
+            raise ValueError(f"step {i} tx_id must be a non-empty string")
+        if tx_id in seen:
+            raise ValueError(f"duplicate step tx_id {tx_id!r}")
+        seen.add(tx_id)
+        if not isinstance(kind, str) or not kind:
+            raise ValueError(f"step {i} kind must be a non-empty string")
+        if not isinstance(payload, dict):
+            raise TypeError(f"step {i} payload must be a dict")
+        compensation = step.get("compensation")
+        if compensation is not None:
+            if not isinstance(compensation, dict):
+                raise TypeError(f"step {i} compensation must be a dict or None")
+            if not isinstance(compensation.get("kind"), str) or not compensation.get(
+                "kind"
+            ):
+                raise ValueError(f"step {i} compensation kind is required")
+            if not isinstance(compensation.get("payload"), dict):
+                raise TypeError(f"step {i} compensation payload must be a dict")
+        clean.append(
+            {
+                "tx_id": tx_id,
+                "kind": kind,
+                "payload": _deepcopy_state(payload),
+                "compensation": _deepcopy_state(compensation),
+            }
+        )
+    return clean
+
+
+def create_saga(
+    world: World | str,
+    saga_id: str,
+    steps: list[dict[str, Any]],
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Propose every step transaction and record the saga."""
+    if not isinstance(saga_id, str) or not saga_id:
+        raise ValueError("saga_id must be a non-empty string")
+    clean = _validate_steps(steps)
+    w = world if isinstance(world, World) else World(world)
+    if saga_id in _records(w.state()):
+        raise SagaError(f"saga {saga_id!r} already exists")
+    existing = {r["tx_id"] for r in tx.list_transactions(w)}
+    collisions = [s["tx_id"] for s in clean if s["tx_id"] in existing]
+    if collisions:
+        raise SagaError(f"step transactions already exist: {collisions}")
+    for i, step in enumerate(clean):
+        payload = dict(step["payload"])
+        payload["saga_id"] = saga_id
+        payload["step_index"] = i
+        tx.propose(w, step["tx_id"], step["kind"], payload, actor=actor)
+    record: dict[str, Any] = {
+        "saga_id": saga_id,
+        "actor": actor,
+        "steps": clean,
+        "created_at": time.time(),
+        "compensating": False,
+    }
+    for _ in range(8):
+        doc, version = w.read()
+        records = _records(doc)
+        if saga_id in records:
+            raise SagaError(f"saga {saga_id!r} already exists")
+        new_doc = dict(doc)
+        new_doc[SAGA_KEY] = {**records, saga_id: record}
+        try:
+            w.update(
+                new_doc,
+                actor=actor,
+                note=f"create saga {saga_id}",
+                expected_version=version,
+                idempotency_key=f"saga:{saga_id}:created",
+            )
+        except ConflictError:
+            continue
+        return _deepcopy_state(record)
+    raise SagaError(f"saga {saga_id!r} stayed contended")
+
+
+def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
+    """Return a copy of one saga record. KeyError if unknown."""
+    w = world if isinstance(world, World) else World(world)
+    records = _records(w.state())
+    try:
+        return _deepcopy_state(records[saga_id])
+    except KeyError:
+        raise KeyError(f"unknown saga {saga_id!r}") from None
+
+
+def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
+    """Derive saga state from its step transactions' live statuses."""
+    w = world if isinstance(world, World) else World(world)
+    saga = get_saga(w, saga_id)
+    completed, failed, pending = [], [], []
+    for step in saga["steps"]:
+        status = tx.get_transaction(w, step["tx_id"])["status"]
+        if status == tx.COMMITTED:
+            completed.append(step["tx_id"])
+        elif status in _FAILED:
+            failed.append(step["tx_id"])
+        else:
+            pending.append(step["tx_id"])
+    if len(completed) == len(saga["steps"]):
+        overall = "completed"
+    elif saga.get("compensating"):
+        overall = "compensating"
+    elif failed and any(
+        tx.get_transaction(w, s["tx_id"])["status"] in _COMPLETED
+        for s in saga["steps"]
+    ):
+        overall = "needs_compensation"
+    elif failed:
+        overall = "failed"
+    else:
+        overall = "active"
+    return {
+        "saga_id": saga_id,
+        "overall": overall,
+        "completed": completed,
+        "failed": failed,
+        "pending": pending,
+    }
+
+
+def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
+    """Reverse-order compensation plan for completed steps.
+
+    Steps whose external action happened (observed, verified, or
+    committed) need undoing; steps that never executed do not. A
+    completed step without a declared compensation is named in
+    ``uncompensatable``. Steps whose compensation transaction already
+    exists are excluded, so the plan is safe to recompute.
+    """
+    w = world if isinstance(world, World) else World(world)
+    saga = get_saga(w, saga_id)
+    existing = {r["tx_id"] for r in tx.list_transactions(w)}
+    plan, uncompensatable = [], []
+    for step in reversed(saga["steps"]):
+        status = tx.get_transaction(w, step["tx_id"])["status"]
+        if status not in _COMPLETED:
+            continue
+        compensation = step.get("compensation")
+        if compensation is None:
+            uncompensatable.append(step["tx_id"])
+            continue
+        comp_id = f"{step['tx_id']}:compensate"
+        if comp_id in existing:
+            continue
+        plan.append(
+            {
+                "for_tx_id": step["tx_id"],
+                "compensation_tx_id": comp_id,
+                "kind": compensation["kind"],
+                "payload": _deepcopy_state(compensation["payload"]),
+            }
+        )
+    return {"plan": plan, "uncompensatable": uncompensatable}
+
+
+def begin_compensation(
+    world: World | str, saga_id: str, *, actor: str
+) -> list[str]:
+    """Propose compensation transactions in plan order; return new ids.
+
+    Idempotent: a second call proposes nothing new, because the plan
+    excludes steps whose compensation already exists.
+    """
+    w = world if isinstance(world, World) else World(world)
+    plan = plan_compensation(w, saga_id)["plan"]
+    created: list[str] = []
+    for entry in plan:
+        payload = dict(entry["payload"])
+        payload["saga_id"] = saga_id
+        payload["compensates"] = entry["for_tx_id"]
+        tx.propose(
+            w, entry["compensation_tx_id"], entry["kind"], payload, actor=actor
+        )
+        created.append(entry["compensation_tx_id"])
+    if created:
+        for _ in range(8):
+            doc, version = w.read()
+            records = _records(doc)
+            record = _deepcopy_state(records[saga_id])
+            record["compensating"] = True
+            new_doc = dict(doc)
+            new_doc[SAGA_KEY] = {**records, saga_id: record}
+            try:
+                w.update(
+                    new_doc,
+                    actor=actor,
+                    note=f"begin compensation for saga {saga_id}",
+                    expected_version=version,
+                    idempotency_key=f"saga:{saga_id}:compensating",
+                )
+            except ConflictError:
+                continue
+            break
+    return created
