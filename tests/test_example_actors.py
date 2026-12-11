@@ -25,3 +25,7 @@ def test_actors_signed_events_example_runs(tmp_path):
     assert "signed chain ok: True" in run.stdout
     assert "checkpoint step: 1" in run.stdout
     assert "chain valid: True" in run.stdout
+    assert "rotation certificate ok: True" in run.stdout
+    assert "chain ok after rotation: True" in run.stdout
+    assert "truncated chain detected: True" in run.stdout
+    assert "benchmark simulated: True" in run.stdout
