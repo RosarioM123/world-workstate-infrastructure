@@ -124,9 +124,10 @@ def test_direct_construction_validates_fields():
     with pytest.raises((TypeError, ValueError)):
         SignedEvent("alice", "note", {}, "short", "t", "ab" * 64)
     with pytest.raises((TypeError, ValueError)):
-        SignedEvent("alice", "note", {}, GENESIS, "t", "not-hex")
-    with pytest.raises((TypeError, ValueError)):
-        SignedEvent("alice", "note", {}, GENESIS, "t", "ab" * 10)
+        SignedEvent("alice", "note", {}, GENESIS, "t", 123)
+    # Garbage signature hex constructs but verifies False.
+    garbage = SignedEvent("alice", "note", {}, GENESIS, "t", "not-hex")
+    assert verify_event(garbage, PK) is False
 
 
 def test_verify_event_rejects_wrong_length_public_key_cleanly():

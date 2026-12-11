@@ -161,10 +161,10 @@ class SignedEvent:
         signature = self.signature_hex
         if not isinstance(signature, str):
             raise TypeError("signature_hex must be a string")
-        lowered = signature.lower()
-        if len(lowered) != 128 or any(c not in _HEX for c in lowered):
-            raise ValueError("signature_hex must be 128 hex characters")
-        object.__setattr__(self, "signature_hex", lowered)
+        # Signature shape is deliberately not rejected here: a
+        # garbage signature is evidence that must verify False,
+        # not a construction error (established contract).
+        object.__setattr__(self, "signature_hex", signature.lower())
 
     @property
     def event_hash(self) -> str:
