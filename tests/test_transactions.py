@@ -314,3 +314,19 @@ def test_record_observation_deep_receipt_never_raw_recursion_error(world):
         outcome = "recursed"
     assert outcome is None, "raw RecursionError escaped record_observation"
     assert rec["status"] == tx.OBSERVED
+
+
+# --- ramp 2026-12-11 10:00: packet visibility ------------------------------
+
+
+def test_live_transactions_include_observed_and_verified(world):
+    # A successor reading only the packet must see an observed or
+    # verified transaction: its external action already happened, and
+    # hiding it invites a duplicate execution.
+    key = _executing(world, "t1")
+    tx.record_observation(world, "t1", _receipt(key), actor="agent-a")
+    assert [r["tx_id"] for r in tx.live_transactions(world)] == ["t1"]
+    tx.verify(world, "t1", lambda r, p: True, actor="agent-a")
+    assert [r["tx_id"] for r in tx.live_transactions(world)] == ["t1"]
+    tx.commit(world, "t1", actor="agent-a")
+    assert tx.live_transactions(world) == []
