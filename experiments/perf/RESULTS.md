@@ -53,3 +53,22 @@ was distinct or the chain repeated one document 3000 times, so a
 shortcut that skips `json.loads` for byte-identical consecutive
 states would save little: row iteration, not parsing, dominates at
 this state size. Not implemented.
+
+## Transaction stack (2026-12-11, Bet 1 O1)
+
+Measured with `experiments/perf/bench_transactions.py` on the mission
+VM, Python 3.12.3, median of 5 runs. Local yardstick, not a claim.
+
+| operation | cost |
+|-----------|------|
+| InMemoryReceiptStore.record x1000 | 6.2 ms |
+| InMemoryReceiptStore.get x1000 | 2.7 ms |
+| SqliteReceiptStore.record x1000 | 31.5 ms |
+| SqliteReceiptStore.get x1000 | 8.2 ms |
+| reconcile_all, 100 executing, all absent | 700 ms (7 ms/tx) |
+
+Reconciliation cost is dominated by the ledger write per transition:
+each transition rewrites the whole document, so a world carrying many
+transaction records pays O(records) per transition and O(n^2) for a
+batch of n. Fine at agent scale; a per-transaction row store is the
+known scaling limit, recorded here rather than hidden.
