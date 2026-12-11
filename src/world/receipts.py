@@ -70,15 +70,13 @@ def _require_strict_json(receipt: dict[str, Any]) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
                 if not isinstance(key, str):
-                    raise ValueError(
+                    raise TypeError(
                         f"receipt keys must be strings, got {type(key).__name__}"
                     )
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, bool) or node is None or isinstance(node, str):
-            pass
-        elif isinstance(node, int):
+        elif isinstance(node, (bool, int, str)) or node is None:
             pass
         elif isinstance(node, float):
             if not math.isfinite(node):
@@ -201,7 +199,9 @@ class SqliteReceiptStore:
         import sqlite3
 
         key = _validate_receipt(receipt)
-        body = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        body = json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
         with self._lock:
             try:
                 self._conn.execute(

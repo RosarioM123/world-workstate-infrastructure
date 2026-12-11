@@ -152,9 +152,7 @@ class LangGraphCheckpointer:
             if not isinstance(record, dict) or not isinstance(
                 record.get("checkpoint"), dict
             ):
-                raise TypeError(
-                    f"malformed checkpoint record in thread {thread_id!r}"
-                )
+                raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
         return records
 
     def _tuple(

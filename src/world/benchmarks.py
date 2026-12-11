@@ -33,10 +33,10 @@ __all__ = [
     "ARMS",
     "Bench",
     "BenchTask",
+    "run_simulated",
     "score_drift",
     "score_evidence",
     "score_handoff",
-    "run_simulated",
     "score_recovery",
     "seed_tasks",
     "validate_dataset",
@@ -95,9 +95,7 @@ class BenchTask:
             if not isinstance(value, list) or not all(
                 isinstance(item, str) for item in value
             ):
-                raise TypeError(
-                    "ground_truth values must be lists of id strings"
-                )
+                raise TypeError("ground_truth values must be lists of id strings")
             copied[key] = list(value)
         object.__setattr__(self, "ground_truth", copied)
         if not isinstance(self.failure_injection, str):
@@ -336,9 +334,7 @@ def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
     truth = sorted(task.ground_truth.get(_TRUTH_KEYS[task.bench], []))
     drop_every, hallucinate = _SIMULATED_BEHAVIOR[arm]
     kept = {
-        item
-        for index, item in enumerate(truth, start=1)
-        if index % drop_every != 0
+        item for index, item in enumerate(truth, start=1) if index % drop_every != 0
     }
     if hallucinate:
         kept.add(f"hallucinated-{task.task_id}")
@@ -354,8 +350,9 @@ def _score_task(task: BenchTask, answer: set[str]) -> float:
     if task.bench is Bench.RECOVERY:
         duplicates = len(answer - truth)
         return float(
-            score_recovery(completed=answer & truth, expected=truth,
-                           duplicates=duplicates)["score"]
+            score_recovery(
+                completed=answer & truth, expected=truth, duplicates=duplicates
+            )["score"]
         )
     return float(score_drift(truth, answer)["similarity"])
 

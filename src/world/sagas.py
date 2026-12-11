@@ -182,16 +182,18 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
     uncompensatable = [
         step["tx_id"]
         for step in saga["steps"]
-        if statuses[step["tx_id"]] in _COMPLETED
-        and step.get("compensation") is None
+        if statuses[step["tx_id"]] in _COMPLETED and step.get("compensation") is None
     ]
     needs_undo = any(status in _COMPLETED for status in statuses.values())
     if len(completed) == len(saga["steps"]):
         overall = "completed"
     elif saga.get("compensating"):
         overall = "compensating"
-    elif failed and needs_undo and len(uncompensatable) == sum(
-        1 for status in statuses.values() if status in _COMPLETED
+    elif (
+        failed
+        and needs_undo
+        and len(uncompensatable)
+        == sum(1 for status in statuses.values() if status in _COMPLETED)
     ):
         # Every completed step is uncompensatable: no compensation
         # transaction can ever be proposed, so needs_compensation

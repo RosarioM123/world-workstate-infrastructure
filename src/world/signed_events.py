@@ -41,10 +41,10 @@ __all__ = [
     "append_event",
     "load_events",
     "make_rotation_certificate",
-    "verify_rotation_certificate",
     "sign_event",
     "verify_chain",
     "verify_event",
+    "verify_rotation_certificate",
 ]
 
 GENESIS_PREV_HASH = "0" * 64
@@ -92,15 +92,13 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
         if isinstance(node, dict):
             for key, value in node.items():
                 if not isinstance(key, str):
-                    raise ValueError(
+                    raise TypeError(
                         f"payload keys must be strings, got {type(key).__name__}"
                     )
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, bool) or node is None or isinstance(node, str):
-            pass
-        elif isinstance(node, int):
+        elif isinstance(node, (bool, int, str)) or node is None:
             pass
         elif isinstance(node, float):
             if not math.isfinite(node):
@@ -157,9 +155,7 @@ class SignedEvent:
         object.__setattr__(
             self, "prev_hash", _require_hash("prev_hash", self.prev_hash)
         )
-        object.__setattr__(
-            self, "timestamp", _require_str("timestamp", self.timestamp)
-        )
+        object.__setattr__(self, "timestamp", _require_str("timestamp", self.timestamp))
         signature = self.signature_hex
         if not isinstance(signature, str):
             raise TypeError("signature_hex must be a string")
