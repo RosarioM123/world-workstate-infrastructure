@@ -115,24 +115,23 @@ def test_malformed_stored_records_raise_clean_errors(tmp_path):
 
 
 def _state():
-    return AgentState.from_dict(
-        {
-            "claims": [
-                {"id": "c-missing", "text": "x", "evidence_ids": ["e-gone"]},
-                {"id": "c-none", "text": "y", "evidence_ids": []},
-                {"id": "c-fresh", "text": "z", "evidence_ids": ["e-1"]},
-            ],
-            "evidence": [
-                {
-                    "id": "e-1",
-                    "source": "filing",
-                    "observed_at": "2026-12-11T15:00:00Z",
-                }
-            ],
-            "decisions": [
-                {"id": "d-1", "text": "act", "claim_ids": ["c-missing"]}
-            ],
-        }
+    from world.handoff import Claim, Decision, Evidence
+
+    return AgentState(
+        objective="diligence",
+        claims=[
+            Claim(text="x", id="c-missing", evidence_ids=["e-gone"]),
+            Claim(text="y", id="c-none", evidence_ids=[]),
+            Claim(text="z", id="c-fresh", evidence_ids=["e-1"]),
+        ],
+        evidence=[
+            Evidence(
+                claim="filing says so",
+                id="e-1",
+                observed_at="2026-12-11T15:00:00+00:00",
+            )
+        ],
+        decisions=[Decision(text="act", id="d-1", claim_ids=["c-missing"])],
     )
 
 

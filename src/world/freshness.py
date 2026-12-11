@@ -24,6 +24,7 @@ true when observed.
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -37,8 +38,13 @@ def evidence_freshness(
     max_age_seconds: float | None = None,
 ) -> list[dict[str, Any]]:
     """Classify each evidence item fresh, stale, or unknown."""
-    if max_age_seconds is not None and max_age_seconds < 0:
-        raise ValueError("max_age_seconds must not be negative")
+    if max_age_seconds is not None:
+        if isinstance(max_age_seconds, bool) or not isinstance(
+            max_age_seconds, (int, float)
+        ):
+            raise TypeError("max_age_seconds must be a number or None")
+        if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
+            raise ValueError("max_age_seconds must be finite and nonnegative")
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("now must carry a UTC offset")
@@ -95,6 +101,23 @@ def reverification_triggers(
     triggers: list[dict[str, Any]] = []
     for claim in state.claims:
         supporting = [eid for eid in claim.evidence_ids if eid in freshness]
+        missing = [eid for eid in claim.evidence_ids if eid not in freshness]
+        if missing:
+            # A citation to evidence that does not exist is the
+            # strongest re-verification signal there is; it used to
+            # be silently skipped because supporting was empty.
+            triggers.append(
+                {
+                    "claim_id": claim.id,
+                    "reason": "supporting evidence missing",
+                    "evidence_ids": supporting,
+                    "missing_evidence_ids": missing,
+                    "decision_ids": [
+                        d.id for d in state.decisions if claim.id in d.claim_ids
+                    ],
+                }
+            )
+            continue
         if not supporting:
             continue
         statuses = {freshness[eid] for eid in supporting}
