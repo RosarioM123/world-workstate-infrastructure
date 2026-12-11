@@ -128,8 +128,12 @@ def list_transactions(world: World | str) -> list[dict[str, Any]]:
 #: Statuses a successor agent still needs to know about. Committed and
 #: aborted transactions are history: their outcomes are already in the
 #: handoff state (or the action never happened), so the continuation
-#: packet does not carry them.
-NON_TERMINAL_STATUSES = frozenset({PROPOSED, AUTHORIZED, EXECUTING, NEEDS_REVIEW})
+#: packet does not carry them. Observed and verified transactions are
+#: NOT history: the external action already happened but the outcome
+#: is not yet committed, and hiding one invites a duplicate execution.
+NON_TERMINAL_STATUSES = frozenset(
+    {PROPOSED, AUTHORIZED, EXECUTING, OBSERVED, VERIFIED, NEEDS_REVIEW}
+)
 
 
 def live_transactions(
