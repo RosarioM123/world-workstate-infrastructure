@@ -64,6 +64,39 @@ def _is_world_db(path: Path) -> bool:
         return False
 
 
+def _print_json(value: Any, *, sort_keys: bool = False) -> None:
+    """Print a value as indented JSON, compact when too deep.
+
+    The indented encoder recurses one frame per nesting level, so
+    a storable 1200-deep state made state/read/proposal/blame/diff
+    exit 1 (Day 29 19:00). The compact encoder is the one storage
+    canonicalizes with, so any committed state prints compactly.
+    Shallow output is unchanged. Depth is measured iteratively
+    first (early exit past 200 levels, far under the indented
+    encoder's limit on every supported interpreter) because a
+    failed indented attempt costs about 50 ms of recursion and
+    unwinding before the compact fallback can run; the
+    RecursionError catch stays as a backstop.
+    """
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    deep = False
+    while stack and not deep:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            deep = depth > 200
+            stack.extend((child, depth + 1) for child in node.values())
+        elif isinstance(node, list):
+            deep = depth > 200
+            stack.extend((child, depth + 1) for child in node)
+    if deep:
+        print(json.dumps(value, sort_keys=sort_keys))
+        return
+    try:
+        print(json.dumps(value, indent=2, sort_keys=sort_keys))
+    except RecursionError:
+        print(json.dumps(value, sort_keys=sort_keys))
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     base = _storage_dir(args)
     names = [p.stem for p in sorted(base.glob("*.db")) if _is_world_db(p)]
@@ -186,7 +219,7 @@ def cmd_state(args: argparse.Namespace) -> int:
     except (KeyError, ValueError, InvariantViolation) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(state, indent=2, sort_keys=True))
+    _print_json(state, sort_keys=True)
     return 0
 
 
@@ -194,7 +227,7 @@ def cmd_read(args: argparse.Namespace) -> int:
     """Print {"version": v, "state": doc}: the OCC read half in one call."""
     w = _world(args)
     state, version = w.read()
-    print(json.dumps({"version": version, "state": state}, indent=2, sort_keys=True))
+    _print_json({"version": version, "state": state}, sort_keys=True)
     return 0
 
 
@@ -234,7 +267,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
 def cmd_history(args: argparse.Namespace) -> int:
     w = _world(args)
-    print(json.dumps(w.history(limit=args.limit), indent=2))
+    _print_json(w.history(limit=args.limit))
     return 0
 
 
@@ -245,13 +278,13 @@ def cmd_proposal(args: argparse.Namespace) -> int:
     except KeyError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(proposal, indent=2, sort_keys=True))
+    _print_json(proposal, sort_keys=True)
     return 0
 
 
 def cmd_checkpoints(args: argparse.Namespace) -> int:
     w = _world(args)
-    print(json.dumps(w.checkpoints(), indent=2))
+    _print_json(w.checkpoints())
     return 0
 
 
@@ -355,7 +388,7 @@ def cmd_blame(args: argparse.Namespace) -> int:
     except (KeyError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(result, indent=2, sort_keys=True))
+    _print_json(result, sort_keys=True)
     return 0
 
 
@@ -373,7 +406,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
         return 1
     out: list[dict[str, Any]] = []
     _diff_values(old, new, "", out)
-    print(json.dumps(out, indent=2, sort_keys=True))
+    _print_json(out, sort_keys=True)
     return 0
 
 

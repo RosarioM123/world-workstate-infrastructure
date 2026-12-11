@@ -930,3 +930,51 @@ def test_envelope_key_ids_order_and_paths():
     ]
     assert _envelope_key_ids([env1]) == [(".0", "k1")]
     assert _envelope_key_ids(_deep_state(1200, 1)) == []
+
+
+def test_cli_print_deep_state(store, capsys):
+    # Day 29 19:00: a committed 1200-deep state reads back through
+    # the library and export, but state/read/proposal/blame printed
+    # with json.dumps(indent=2), whose encoder recurses per level,
+    # so each exited 1 on a state WORLD accepted. Version-tolerant
+    # like the diff test above; no deep == and no deep json.loads
+    # in assertions (Day 28 finding), check exit code and leaf text.
+    try:
+        _update(store, "d", _deep_state(1200, 7))
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
+    for argv in (
+        ("state", "d"),
+        ("read", "d"),
+        ("proposal", "d", "1"),
+        ("blame", "d", "a"),
+    ):
+        assert cli(store, *argv) == 0, argv
+        out = capsys.readouterr().out
+        assert '"v": 7' in out or '"v":7' in out, argv
+
+
+def test_cli_diff_deep_added_subtree(store, capsys):
+    # Day 29 19:00: diff output carrying a deep added subtree hit
+    # the same indented-encoder recursion and exited 1.
+    try:
+        _update(store, "d", {"x": 1})
+        _update(store, "d", {"x": 1, "deep": _deep_state(1200, 9)})
+    except ValueError as e:
+        assert "too deeply" in str(e)
+        return
+    assert cli(store, "diff", "d", "--from", "1", "--to", "2") == 0
+    out = capsys.readouterr().out
+    assert '"path": "deep"' in out or '"path":"deep"' in out
+    assert '"v": 9' in out or '"v":9' in out
+
+
+def test_cli_state_shallow_output_still_indented(store, capsys):
+    # Day 29 19:00: the compact fallback must not change shallow
+    # output; state still prints indented, sorted, byte for byte.
+    _update(store, "d", {"b": 1, "a": {"x": [1, 2]}})
+    assert cli(store, "state", "d") == 0
+    assert capsys.readouterr().out == (
+        '{\n  "a": {\n    "x": [\n      1,\n      2\n    ]\n  },\n  "b": 1\n}\n'
+    )
