@@ -449,3 +449,32 @@ def test_max_attempts_must_be_positive_int(world):
     for bad in (0, -1, 1.5, "3", True):
         with pytest.raises((TypeError, ValueError)):
             _proposed(world, f"t-{bad}", payload={"max_attempts": bad})
+
+
+def test_transaction_history_records_each_transition_with_actor(world):
+    _proposed(world)
+    tx.authorize(world, "t1", actor="approver")
+    key = tx.begin_execution(world, "t1", actor="executor")
+    tx.record_observation(world, "t1", _receipt(key), actor="executor")
+    tx.verify(world, "t1", lambda r, p: True, actor="verifier")
+    rec = tx.commit(world, "t1", actor="executor")
+    history = rec["history"]
+    assert [h["to"] for h in history] == [
+        "proposed",
+        "authorized",
+        "executing",
+        "observed",
+        "verified",
+        "committed",
+    ]
+    assert [h["actor"] for h in history] == [
+        "agent-a",
+        "approver",
+        "executor",
+        "executor",
+        "verifier",
+        "executor",
+    ]
+    assert history[0]["from"] is None
+    assert all(h["at"] > 0 for h in history)
+    assert [h["from"] for h in history[1:]] == [h["to"] for h in history[:-1]]
