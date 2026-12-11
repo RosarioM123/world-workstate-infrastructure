@@ -12,8 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from world import World
-from world import sagas
+from world import World, sagas
 from world import transactions as tx
 
 

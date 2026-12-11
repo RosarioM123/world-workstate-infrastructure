@@ -24,7 +24,7 @@ true when observed.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .handoff import AgentState, _parse_timestamp
@@ -39,7 +39,7 @@ def evidence_freshness(
     """Classify each evidence item fresh, stale, or unknown."""
     if max_age_seconds is not None and max_age_seconds < 0:
         raise ValueError("max_age_seconds must not be negative")
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("now must carry a UTC offset")
     report: list[dict[str, Any]] = []
@@ -47,10 +47,14 @@ def evidence_freshness(
         observed = _parse_timestamp(item.observed_at, "observed_at")
         valid_until = _parse_timestamp(item.valid_until, "valid_until")
         age = (moment - observed).total_seconds() if observed else None
-        if valid_until is not None and moment > valid_until:
-            status = "stale"
-        elif (
-            max_age_seconds is not None and age is not None and age > max_age_seconds
+        if (
+            valid_until is not None
+            and moment > valid_until
+            or (
+                max_age_seconds is not None
+                and age is not None
+                and age > max_age_seconds
+            )
         ):
             status = "stale"
         elif observed is None and valid_until is None:

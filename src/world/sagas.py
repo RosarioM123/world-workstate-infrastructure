@@ -168,8 +168,7 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
     elif saga.get("compensating"):
         overall = "compensating"
     elif failed and any(
-        tx.get_transaction(w, s["tx_id"])["status"] in _COMPLETED
-        for s in saga["steps"]
+        tx.get_transaction(w, s["tx_id"])["status"] in _COMPLETED for s in saga["steps"]
     ):
         overall = "needs_compensation"
     elif failed:
@@ -220,9 +219,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     return {"plan": plan, "uncompensatable": uncompensatable}
 
 
-def begin_compensation(
-    world: World | str, saga_id: str, *, actor: str
-) -> list[str]:
+def begin_compensation(world: World | str, saga_id: str, *, actor: str) -> list[str]:
     """Propose compensation transactions in plan order; return new ids.
 
     Idempotent: a second call proposes nothing new, because the plan
@@ -235,9 +232,7 @@ def begin_compensation(
         payload = dict(entry["payload"])
         payload["saga_id"] = saga_id
         payload["compensates"] = entry["for_tx_id"]
-        tx.propose(
-            w, entry["compensation_tx_id"], entry["kind"], payload, actor=actor
-        )
+        tx.propose(w, entry["compensation_tx_id"], entry["kind"], payload, actor=actor)
         created.append(entry["compensation_tx_id"])
     if created:
         for _ in range(8):

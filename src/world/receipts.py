@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 from .core import _deepcopy_state
 
@@ -160,7 +160,7 @@ class SqliteReceiptStore:
                         f"conflicting receipt for idempotency key {key!r}; "
                         "original preserved"
                     ) from None
-                return existing  # type: ignore[return-value]
+                return existing
             return _deepcopy_state(receipt)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
@@ -194,8 +194,8 @@ class SqliteReceiptStore:
         with self._lock:
             self._conn.close()
 
-    def __enter__(self) -> SqliteReceiptStore:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc: Any) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.close()

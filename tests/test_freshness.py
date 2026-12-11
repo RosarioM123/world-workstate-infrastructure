@@ -8,14 +8,14 @@ never stored, and unknown age is reported as unknown, not fresh.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from world import freshness
 from world.handoff import AgentState, Claim, Decision, Evidence
 
-NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 
 
 def _iso(dt):

@@ -77,7 +77,7 @@ def test_crash_before_external_action_retries_exactly_once(rig):
 
 
 def test_unreachable_receipt_store_never_authorizes_retry(rig):
-    world, store, external = rig
+    world, _store, external = rig
     key = _executing(world)
     external.perform(key, 50)
 

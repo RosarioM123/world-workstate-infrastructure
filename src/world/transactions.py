@@ -346,8 +346,7 @@ def begin_execution(world: World | str, tx_id: str, *, actor: str) -> str:
             reason=f"max_attempts {cap} reached; escalating instead of retrying",
         )
         raise TransactionError(
-            f"transaction {tx_id!r} reached max_attempts {cap}; "
-            "moved to needs_review"
+            f"transaction {tx_id!r} reached max_attempts {cap}; moved to needs_review"
         )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:

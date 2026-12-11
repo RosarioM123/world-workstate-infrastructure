@@ -34,8 +34,12 @@ def main() -> None:
         i = next(counter)
         memory.record({"idempotency_key": f"k-{i}", "status": "done", "n": i})
 
-    print(f"memory record x{n}: {_median_ms(lambda: [record_memory() for _ in range(n)]):.1f} ms")
-    print(f"memory get x{n}: {_median_ms(lambda: [memory.get('k-1') for _ in range(n)]):.1f} ms")
+    print(
+        f"memory record x{n}: {_median_ms(lambda: [record_memory() for _ in range(n)]):.1f} ms"
+    )
+    print(
+        f"memory get x{n}: {_median_ms(lambda: [memory.get('k-1') for _ in range(n)]):.1f} ms"
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         sqlite_store = SqliteReceiptStore(Path(tmp) / "receipts.db")
@@ -45,8 +49,12 @@ def main() -> None:
             i = next(counter2)
             sqlite_store.record({"idempotency_key": f"k-{i}", "status": "done", "n": i})
 
-        print(f"sqlite record x{n}: {_median_ms(lambda: [record_sqlite() for _ in range(n)]):.1f} ms")
-        print(f"sqlite get x{n}: {_median_ms(lambda: [sqlite_store.get('k-1') for _ in range(n)]):.1f} ms")
+        print(
+            f"sqlite record x{n}: {_median_ms(lambda: [record_sqlite() for _ in range(n)]):.1f} ms"
+        )
+        print(
+            f"sqlite get x{n}: {_median_ms(lambda: [sqlite_store.get('k-1') for _ in range(n)]):.1f} ms"
+        )
         sqlite_store.close()
 
         world = World("bench-tx", dir=Path(tmp))
@@ -57,7 +65,9 @@ def main() -> None:
         start = time.perf_counter()
         report = tx.reconcile_all(world, lambda key: None, actor="bench")
         elapsed = (time.perf_counter() - start) * 1000
-        print(f"reconcile_all 100 executing (absent): {elapsed:.1f} ms, retryable={len(report['retryable'])}")
+        print(
+            f"reconcile_all 100 executing (absent): {elapsed:.1f} ms, retryable={len(report['retryable'])}"
+        )
 
 
 if __name__ == "__main__":
