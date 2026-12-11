@@ -482,6 +482,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- Non-string state keys are rejected, never silently coerced
+  (Mission Day 30, 07:00 session, suite 953 to 966):
+  `json.dumps` stringifies int, bool, None, and float keys, so
+  `update({1: "a"})` committed `{"1": "a"}` with no error: the
+  stored document was not the document the caller wrote, and a
+  later `{"1": ...}` update overwrote the coerced entry as if it
+  were the same field. Worse, `encrypt_fields(key, {1: "secret"},
+  ["1"])` skipped the field as absent, because dot paths do not
+  resolve against int keys, and returned plaintext with no key
+  records and no error. One iterative `_require_string_keys`
+  walk (explicit stack, visited set, deep states unaffected)
+  now runs at the top of `_canonical`, covering `update`,
+  `update_many`, and every writer built on them, and at the top
+  of `encrypt_fields` and `decrypt_fields` for direct callers.
+  It raises `ValueError` naming the offending key type;
+  numeric-looking string keys (`"1"`, `"true"`) commit
+  unchanged. Migration for any caller who relied on coercion:
+  stringify keys at the call site, where the meaning is known.
+  CI run 48678310725 on the Day 29 tip completed success.
 - CLI prints deep states instead of exiting 1 (Mission Day 29,
   19:00 session, suite 950 to 953): a committed 1200-deep state
   reads back through the library, the HTTP routes, and

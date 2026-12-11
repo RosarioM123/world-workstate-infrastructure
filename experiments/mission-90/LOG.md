@@ -2557,3 +2557,27 @@ Shallow output byte-identical, pinned by test. 3 new tests, suite
 #38 still open, nothing from the report is built. Next: Rosario's
 review of the report (Issue #38), then the O1 implementation
 issue and the benchmark dataset design.
+
+Day 30 07:00: CI run 48678310725 on the Day 29 tip (25bf970)
+completed SUCCESS, confirming the Day 29 19:00 fix. Issue #38
+still open with 0 comments, so nothing from the report is
+built. New gap, probed live: json.dumps silently stringifies
+non-string dict keys, so update({1: "a"}) committed {"1": "a"}
+with no error (True, None, 1.5 likewise), the stored document
+was not the document the caller wrote, and a later {"1": ...}
+update overwrote the coerced entry as the same field. Worse,
+encrypt_fields(key, {1: "secret"}, ["1"]) skipped the field as
+absent, because dot paths do not resolve against int keys, and
+returned plaintext with no key records and no error. One
+iterative _require_string_keys walk (explicit stack, visited
+set so shared and cyclic structures terminate, deep states
+unaffected) now runs at the top of _canonical, covering update,
+update_many, and every writer built on them, and at the top of
+encrypt_fields and decrypt_fields for direct callers. It raises
+ValueError naming the offending key type; numeric-looking
+string keys commit unchanged. 13 new tests, suite 953 to 966,
+ruff and mypy clean. Measured: the walk costs about 0.15 ms on
+a 100-key state and 1.55 ms on 1000 keys (4000 nodes), linear;
+canonicalization of that 1000-key state totals about 2.34 ms.
+Next: Rosario's review of the report (Issue #38), then the O1
+implementation issue and the benchmark dataset design.

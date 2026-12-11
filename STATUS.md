@@ -4,7 +4,13 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-10** (Mission Day 29 19:00 session: CI run
+**Updated 2026-12-11** (Mission Day 30 07:00 session: CI run
+48678310725 on the Day 29 tip completed success; non-string
+state keys are rejected instead of silently coerced, so
+update({1: "a"}) no longer commits {"1": "a"} and
+encrypt_fields no longer returns an int-keyed secret as
+plaintext with no error, suite 953 to 966. Before it, the
+Mission Day 29 19:00 session: CI run
 48611042123 on the 13:00 tip completed success, confirming the
 3.11 fix; CLI state/read/proposal/blame/diff print a committed
 1200-deep state compactly instead of exiting 1, because the
@@ -55,8 +61,12 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 953 passing, 0 failing (full suite run locally
-2026-12-10, Python 3.12.3; the Day 29 19:00 session added 3 tests
+**Tests:** 966 passing, 0 failing (full suite run locally
+2026-12-11, Python 3.12.3; the Day 30 07:00 session added 13
+tests pinning non-string key rejection (parametrized key types
+top-level and nested, batch atomicity, encrypt/decrypt
+rejection, numeric-looking string keys, deep state). The Day 29
+19:00 session added 3 tests
 pinning deep CLI printing (state/read/proposal/blame, deep
 added-subtree diff, shallow output byte-identical). The Day 29
 13:00 session added 4 tests
