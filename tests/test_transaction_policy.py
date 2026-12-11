@@ -15,7 +15,7 @@ from world.transactions import authorize, begin_execution, propose
 
 @pytest.fixture()
 def world(tmp_path):
-    return World(str(tmp_path / "w.db"), name="policy")
+    return World("policy", dir=tmp_path)
 
 
 @pytest.fixture()
