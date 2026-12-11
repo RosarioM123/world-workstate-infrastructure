@@ -61,6 +61,11 @@ def _mutate_section(
         if not isinstance(section, dict):
             raise TypeError(f"document key {key!r} is not a mapping")
         new_section, result = change(_deepcopy_state(section))
+        if new_section == section:
+            # No-op mutation (deleting what is absent, importing
+            # identical blocks): writing would add a ledger version
+            # that records no change and misleads history readers.
+            return result
         new_doc = dict(doc)
         new_doc[key] = new_section
         try:
@@ -99,8 +104,15 @@ class LangGraphCheckpointer:
         thread_id = _thread_id(config)
         if not isinstance(checkpoint, dict):
             raise TypeError("checkpoint must be a dict")
+        if metadata is not None and not isinstance(metadata, dict):
+            raise TypeError("metadata must be a dict or None")
+        if new_versions is not None and not isinstance(new_versions, dict):
+            raise TypeError("new_versions must be a dict or None")
         stored = _deepcopy_state(checkpoint)
-        checkpoint_id = stored.get("id") or uuid.uuid4().hex
+        raw_id = stored.get("id")
+        if raw_id is not None and (not isinstance(raw_id, str) or not raw_id):
+            raise TypeError("checkpoint id must be a nonempty string")
+        checkpoint_id = raw_id or uuid.uuid4().hex
         stored["id"] = checkpoint_id
         record = {
             "checkpoint": stored,
@@ -132,9 +144,18 @@ class LangGraphCheckpointer:
     def _records(self, thread_id: str) -> list[dict[str, Any]]:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
-            return []
+            raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
         records = section.get(thread_id, [])
-        return records if isinstance(records, list) else []
+        if not isinstance(records, list):
+            raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
+        for record in records:
+            if not isinstance(record, dict) or not isinstance(
+                record.get("checkpoint"), dict
+            ):
+                raise TypeError(
+                    f"malformed checkpoint record in thread {thread_id!r}"
+                )
+        return records
 
     def _tuple(
         self, thread_id: str, records: list[dict[str, Any]], index: int
@@ -180,6 +201,10 @@ class LangGraphCheckpointer:
         *,
         limit: int | None = None,
     ) -> Iterator[dict[str, Any]]:
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+        ):
+            raise TypeError("limit must be a nonnegative int or None")
         if config is None:
             section = self._world.state().get(_CHECKPOINT_KEY, {})
             thread_ids = sorted(section) if isinstance(section, dict) else []
@@ -249,17 +274,21 @@ class LettaMemoryAdapter:
             change,
         )
 
-    def get_block(self, label: str) -> dict[str, Any] | None:
+    def _section(self) -> dict[str, Any]:
         section = self._world.state().get(_BLOCK_KEY, {})
         if not isinstance(section, dict):
-            return None
-        block = section.get(label)
-        return dict(block) if isinstance(block, dict) else None
+            raise TypeError(f"document key {_BLOCK_KEY!r} is not a mapping")
+        for label, block in section.items():
+            if not isinstance(block, dict):
+                raise TypeError(f"malformed memory block {label!r}")
+        return section
+
+    def get_block(self, label: str) -> dict[str, Any] | None:
+        block = self._section().get(label)
+        return dict(block) if block is not None else None
 
     def list_blocks(self) -> list[dict[str, Any]]:
-        section = self._world.state().get(_BLOCK_KEY, {})
-        if not isinstance(section, dict):
-            return []
+        section = self._section()
         return [dict(section[label]) for label in sorted(section)]
 
     def delete_block(self, label: str) -> None:
@@ -275,12 +304,20 @@ class LettaMemoryAdapter:
         return self.list_blocks()
 
     def import_blocks(self, blocks: list[dict[str, Any]]) -> None:
+        if not isinstance(blocks, list):
+            raise TypeError("blocks must be a list")
+        for block in blocks:
+            if not isinstance(block, dict):
+                raise TypeError("each block must be a dict")
         validated = [
             self._validate_block(
                 block.get("label"), block.get("value"), block.get("limit")
             )
             for block in blocks
         ]
+        labels = [block["label"] for block in validated]
+        if len(set(labels)) != len(labels):
+            raise ValueError("import contains duplicate block labels")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             for block in validated:
