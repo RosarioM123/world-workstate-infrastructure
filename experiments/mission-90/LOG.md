@@ -2536,3 +2536,24 @@ comments, so nothing from the report is built. Next: watch the
 CI run on the new tip (the 3.11 job is the confirmation);
 Rosario's review of the report (Issue #38), then the O1
 implementation issue and the benchmark dataset design.
+
+Day 29 19:00: CI run 48611042123 on the 13:00 tip (a805afb)
+completed SUCCESS, confirming the 3.11 fix. New gap, same
+deep-state class, probed live: a committed 1200-deep state reads
+back through the library, the HTTP routes (200), and world export,
+but world state, read, proposal, and blame all exited 1 with
+"input nested too deeply", and world diff did the same with a
+deep added subtree. Cause: those commands printed with
+json.dumps(indent=2), whose encoder recurses per level; the
+compact encoder storage canonicalizes with does not trip at
+storable depths. One _print_json helper in cli.py measures depth
+iteratively (early exit past 200 levels) and prints compact past
+that, RecursionError catch as backstop; every indent=2 print site
+uses it. A failed indented attempt measured about 50 ms of
+recursion and unwinding, which is why depth is checked first.
+Shallow output byte-identical, pinned by test. 3 new tests, suite
+950 to 953, ruff and mypy clean. Measured: 0.60 ms per print at
+1200 levels, 2.30 ms at 5000 (compact encoding dominates). Issue
+#38 still open, nothing from the report is built. Next: Rosario's
+review of the report (Issue #38), then the O1 implementation
+issue and the benchmark dataset design.

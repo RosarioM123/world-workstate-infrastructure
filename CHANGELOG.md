@@ -482,6 +482,20 @@ Versions follow [Semantic Versioning](https://semver.org/).
   longer grows with chain length.
 
 ### Fixed
+- CLI prints deep states instead of exiting 1 (Mission Day 29,
+  19:00 session, suite 950 to 953): a committed 1200-deep state
+  reads back through the library, the HTTP routes, and
+  `world export`, but `world state`, `world read`,
+  `world proposal`, and `world blame` exited 1 with "input nested
+  too deeply", and `world diff` did the same when an added or
+  removed subtree was deep. Those commands printed with
+  `json.dumps(indent=2)`, whose encoder recurses per level, while
+  the compact encoder storage canonicalizes with does not trip at
+  storable depths. One `_print_json` helper now measures depth
+  iteratively (early exit past 200 levels) and prints compact past
+  that, with a RecursionError catch as backstop; shallow output is
+  byte-identical, pinned by test. CI run 48611042123 on the 13:00
+  tip completed success, confirming the 3.11 fix.
 - Deep payloads, receipts, and transcript merges no longer trip
   on recursion, and the Day 29 deep CLI tests are version-tolerant
   (Mission Day 29, 13:00 session, suite 946 to 950): CI run

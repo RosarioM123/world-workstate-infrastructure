@@ -4,7 +4,13 @@
 `research/RESEARCH_OVERVIEW.md` and the evidence register in
 `research/EVIDENCE_REGISTER.md`.
 
-**Updated 2026-12-10** (Mission Day 29 13:00 session: CI run
+**Updated 2026-12-10** (Mission Day 29 19:00 session: CI run
+48611042123 on the 13:00 tip completed success, confirming the
+3.11 fix; CLI state/read/proposal/blame/diff print a committed
+1200-deep state compactly instead of exiting 1, because the
+indented JSON encoder recurses per level while the compact one
+storage uses does not, suite 950 to 953. Before it, the Day 29
+13:00 session: CI run
 48541924497 on the 07:00 tip failed test (3.11) on the two new
 deep CLI tests, which seed by committing a 1200-deep state the
 3.11 JSON encoder cannot canonicalize; they are now
@@ -49,8 +55,11 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 950 passing, 0 failing (full suite run locally
-2026-12-10, Python 3.12.3; the Day 29 13:00 session added 4 tests
+**Tests:** 953 passing, 0 failing (full suite run locally
+2026-12-10, Python 3.12.3; the Day 29 19:00 session added 3 tests
+pinning deep CLI printing (state/read/proposal/blame, deep
+added-subtree diff, shallow output byte-identical). The Day 29
+13:00 session added 4 tests
 pinning deep transaction payload and receipt copies, deep
 transcript merge, and the diff walk at 1200 levels. The Day 29
 07:00 session added 4 tests
