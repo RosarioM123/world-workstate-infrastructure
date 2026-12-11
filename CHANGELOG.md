@@ -7,6 +7,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Key rotation, chain tip pinning, simulated benchmark runner,
+  and adversarial hardening (2026-12-11, Mission Day 30, 16:00
+  ramp session, suite 1100 to 1206): `ActorRegistry.rotate_key`
+  with retired-key history so rotation does not break chain
+  verification, old-key-signed rotation certificates,
+  `verify_chain` expected_tip/expected_length truncation
+  detection, `world.benchmarks.run_simulated` (scripted agent,
+  labeled simulated, config fingerprint, no model runs).
+  Fixed by probing: signed-event payload aliasing and canonical
+  collisions (int key 1 vs string "1", NaN payloads), actor
+  record coercion (`revoked: "false"` became True), adapter
+  no-op deletes writing ledger versions and malformed stored
+  records crashing raw, claims citing missing evidence getting
+  no re-verification trigger, receipt-store parity gaps between
+  in-memory and SQLite, saga payload reserved-key clobbering and
+  a new `compensation_blocked` status. Measured costs in
+  `experiments/perf/RESULTS.md`.
+
+### Added
 - Signed events, per-actor RBAC, framework adapters, benchmark
   design (2026-12-11, Mission Day 30, 13:00 ramp session, suite
   1012 to 1100): `world.actors` (registry, roles, permissions,

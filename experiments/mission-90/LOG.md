@@ -2627,3 +2627,17 @@ Measured: registry.can 0.001 ms, sign 5.7 ms, verify_chain
 ruff and mypy clean on changed code. Next: key rotation and
 revocation for actor keys, adapter conformance against real
 LangGraph/Letta when installable, benchmark runner harness.
+
+## Day 30 16:00 ramp session (2026-12-11)
+
+Key rotation with retired-key history, old-key-signed rotation
+certificates, verify_chain tip/length pinning, simulated
+benchmark runner (scripted agent, labeled simulated, config
+fingerprint). Adversarial probing fixed: signed-event payload
+aliasing and canonical collisions, actor record coercion,
+adapter no-op ledger writes and malformed records, missing-
+evidence claims getting no re-verification trigger, receipt
+store parity, saga reserved-key clobbering and
+compensation_blocked status. Suite 1100 to 1206. Next: adapter
+conformance against real frameworks when installable, live
+benchmark runs when credentials exist, evidence graph depth.
