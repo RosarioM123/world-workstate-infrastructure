@@ -487,3 +487,12 @@ def test_receipt_without_outcome_rejected(world):
     with pytest.raises(tx.TransactionError):
         tx.record_observation(world, "t1", {"idempotency_key": key}, actor="agent-a")
     assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
+
+
+def test_reconcile_outcome_less_receipt_goes_to_review(world):
+    key = _executing(world, "t1")
+    result = tx.reconcile(
+        world, "t1", lambda k: {"idempotency_key": key}, actor="agent-b"
+    )
+    assert result == "unknown"
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW

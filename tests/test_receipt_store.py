@@ -138,3 +138,17 @@ def test_prune_before_removes_only_old_receipts():
     assert store.prune_before(time.time() - 3600) == 0
     assert store.prune_before(time.time() + 3600) == 1
     assert store.get("txkey-old") is None
+
+
+def test_sqlite_store_prune_and_non_json_receipt(tmp_path):
+    import time
+
+    from world.receipts import SqliteReceiptStore
+
+    with SqliteReceiptStore(tmp_path / "r.db") as store:
+        store.record(_receipt())
+        with pytest.raises(TypeError):
+            store.record({"idempotency_key": "k2", "blob": object()})
+        assert store.prune_before(time.time() - 3600) == 0
+        assert store.prune_before(time.time() + 3600) == 1
+        assert len(store) == 0

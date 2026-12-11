@@ -107,3 +107,18 @@ def test_reverification_triggers_name_claims_and_decisions():
     assert stale_trigger["reason"] == "all supporting evidence stale"
     assert stale_trigger["decision_ids"] == ["d1"]
     assert triggers[1]["reason"] == "supporting evidence age unknown"
+
+
+def test_future_dated_evidence_is_unknown_not_fresh():
+    state = AgentState(
+        objective="x",
+        evidence=[
+            Evidence(
+                claim="from tomorrow",
+                id="ev-future",
+                observed_at=_iso(NOW + timedelta(days=1)),
+            )
+        ],
+    )
+    report = freshness.evidence_freshness(state, now=NOW)
+    assert report[0]["status"] == "unknown"
