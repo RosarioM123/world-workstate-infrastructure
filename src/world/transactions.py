@@ -42,8 +42,13 @@ Guarantees and limits, stated plainly:
   integrity and consistency check, not a truth oracle.
 - Authorization is a recorded policy check inside this module
   (approval separation for transactions that declare
-  ``requires_approval``). It is not actor authentication; actor strings
-  are self-asserted, as elsewhere in WORLD today.
+  ``requires_approval``). Passing ``registry=`` (an
+  :class:`world.actors.ActorRegistry`) to propose, authorize, or
+  begin_execution additionally requires the matching RBAC
+  permission and writes nothing on denial. Without a registry,
+  actor strings remain self-asserted, as documented before; the
+  registry is authorization, and signed events
+  (:mod:`world.signed_events`) are the authentication layer.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from .actors import ActorRegistry, Permission
 from .core import ConflictError, World, _deepcopy_state
 
 TX_KEY = "transactions"
@@ -233,6 +239,7 @@ def propose(
     payload: dict[str, Any],
     *,
     actor: str,
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Record an intent to perform an external action.
 
@@ -243,6 +250,8 @@ def propose(
     _require_str(tx_id, "tx_id")
     _require_str(kind, "kind")
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.PROPOSE)
     _require_payload(payload)
     if "max_attempts" in payload:
         cap = payload["max_attempts"]
@@ -300,6 +309,7 @@ def authorize(
     *,
     actor: str,
     approver: str | None = None,
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move proposed to authorized, enforcing declared approval policy.
 
@@ -310,6 +320,8 @@ def authorize(
     _require_str(actor, "actor")
     if approver is not None:
         _require_str(approver, "approver")
+    if registry is not None:
+        registry.require(approver if approver is not None else actor, Permission.APPROVE)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -324,13 +336,21 @@ def authorize(
     return _mutate(w, tx_id, actor, f"authorize transaction {tx_id}", change)
 
 
-def begin_execution(world: World | str, tx_id: str, *, actor: str) -> str:
+def begin_execution(
+    world: World | str,
+    tx_id: str,
+    *,
+    actor: str,
+    registry: ActorRegistry | None = None,
+) -> str:
     """Move authorized to executing; return the idempotency key.
 
     The caller performs the external action itself, presenting this key
     to the external system. This function never performs the action.
     """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
     current = get_transaction(w, tx_id)
     cap = current["payload"].get("max_attempts")
