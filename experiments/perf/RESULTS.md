@@ -72,3 +72,23 @@ each transition rewrites the whole document, so a world carrying many
 transaction records pays O(records) per transition and O(n^2) for a
 batch of n. Fine at agent scale; a per-transaction row store is the
 known scaling limit, recorded here rather than hidden.
+
+## Actors, signed events, adapters (2026-12-11, Day 30 13:00)
+
+Measured with `experiments/perf/bench_actors.py` on the mission VM,
+Python 3.12.3, medians. Local yardstick, not a claim.
+
+| operation | cost |
+|-----------|------|
+| ActorRegistry.can, 100 actors | 0.001 ms |
+| sign_event (pure-Python Ed25519) | 5.7 ms |
+| verify_chain, 10 events | 88 ms (about 8.8 ms/event) |
+| LangGraphCheckpointer.put, growing thread | 1.2 ms |
+| LangGraphCheckpointer.get_tuple latest | 0.53 ms |
+| LettaMemoryAdapter.put_block, 500 chars | 1.6 ms |
+
+Signed-event verification is the expensive path and scales
+linearly in chain length; the vendored pure-Python Ed25519 is
+the bottleneck, as its module docstring already states. Adapter
+writes rewrite their document section per write, the same
+O(section) ledger-write cost as transactions.
