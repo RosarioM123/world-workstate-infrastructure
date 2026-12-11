@@ -12,7 +12,14 @@ import time
 from world import World, ed25519
 from world.actors import Actor, ActorRegistry, Permission, Role
 from world.adapters import LangGraphCheckpointer, LettaMemoryAdapter
-from world.signed_events import GENESIS_PREV_HASH, sign_event, verify_chain
+from world.benchmarks import run_simulated, seed_tasks
+from world.signed_events import (
+    GENESIS_PREV_HASH,
+    make_rotation_certificate,
+    sign_event,
+    verify_chain,
+    verify_rotation_certificate,
+)
 
 
 def _time(label, fn, reps):
@@ -63,6 +70,44 @@ def main() -> None:
         events.append(event)
         prev = event.event_hash
     _time("verify_chain (10 events)", lambda: verify_chain(events, registry), 10)
+
+    # Rotation: certificate sign/verify, and chain verification
+    # when the signer has retired keys on record (each event tries
+    # the current key first, then retired keys).
+    new_sk = bytes(range(32, 64))
+    new_pk = ed25519.publickey(new_sk).hex()
+    _time(
+        "make_rotation_certificate",
+        lambda: make_rotation_certificate(
+            actor_id="alice",
+            old_secret_key=sk,
+            new_public_key_hex=new_pk,
+            timestamp="2026-12-11T16:00:00Z",
+        ),
+        20,
+    )
+    certificate = make_rotation_certificate(
+        actor_id="alice",
+        old_secret_key=sk,
+        new_public_key_hex=new_pk,
+        timestamp="2026-12-11T16:00:00Z",
+    )
+    _time(
+        "verify_rotation_certificate",
+        lambda: verify_rotation_certificate(certificate, pk.hex()),
+        20,
+    )
+    registry.rotate_key("alice", new_pk)
+    _time(
+        "verify_chain (10 events, 1 retired key)",
+        lambda: verify_chain(events, registry),
+        10,
+    )
+    _time(
+        "run_simulated (12 seed tasks, 7 arms)",
+        lambda: run_simulated(seed_tasks()),
+        50,
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         world = World("bench", dir=tmp)
