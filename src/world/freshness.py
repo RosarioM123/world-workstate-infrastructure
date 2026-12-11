@@ -55,6 +55,10 @@ def evidence_freshness(
             status = "stale"
         elif observed is None and valid_until is None:
             status = "unknown"
+        elif age is not None and age < 0:
+            # Future-dated evidence: clock skew or a forged timestamp.
+            # Its age cannot be trusted, so it is not fresh.
+            status = "unknown"
         else:
             status = "fresh"
         report.append(

@@ -518,8 +518,10 @@ def reconcile(
         )
         return "unknown"
     if receipt is not None:
-        if not isinstance(receipt, dict) or (
-            receipt.get("idempotency_key") != current["idempotency_key"]
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("idempotency_key") != current["idempotency_key"]
+            or set(receipt) <= {"idempotency_key"}
         ):
             flag_for_review(
                 w,
