@@ -419,6 +419,7 @@ def verify(
     check: Callable[[dict[str, Any], dict[str, Any]], bool],
     *,
     actor: str,
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Check the stored receipt against the intended payload.
 
@@ -430,6 +431,8 @@ def verify(
     needs_review with the error recorded, never to verified.
     """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.VERIFY)
     if not callable(check):
         raise TypeError("check must be callable")
     w = _coerce_world(world)
@@ -451,9 +454,17 @@ def verify(
     return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
 
 
-def commit(world: World | str, tx_id: str, *, actor: str) -> dict[str, Any]:
+def commit(
+    world: World | str,
+    tx_id: str,
+    *,
+    actor: str,
+    registry: ActorRegistry | None = None,
+) -> dict[str, Any]:
     """Move verified to committed: the outcome enters durable history."""
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
     return _mutate(
         w,
