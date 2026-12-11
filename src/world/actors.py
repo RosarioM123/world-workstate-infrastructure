@@ -34,7 +34,10 @@ __all__ = [
     "Permission",
     "PermissionDenied",
     "Role",
+    "REGISTRY_KEY",
     "ROLE_PERMISSIONS",
+    "load_registry",
+    "save_registry",
 ]
 
 
@@ -201,3 +204,28 @@ class ActorRegistry:
         for entry in data["actors"]:
             registry.register(Actor.from_dict(entry))
         return registry
+
+
+REGISTRY_KEY = "actors"
+
+
+def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
+    """Persist the registry under the reserved ``actors`` document key.
+
+    Returns the new WORLD version. The write is judged and
+    hash-chained like any other, so registry history is auditable.
+    """
+    doc, version = world.read()
+    new_doc = dict(doc)
+    new_doc[REGISTRY_KEY] = registry.to_dict()
+    return world.update(
+        new_doc, actor=actor, note="save actor registry", expected_version=version
+    )
+
+
+def load_registry(world: Any) -> ActorRegistry | None:
+    """Load the persisted registry, or None if none was saved."""
+    raw = world.state().get(REGISTRY_KEY)
+    if raw is None:
+        return None
+    return ActorRegistry.from_dict(raw)
