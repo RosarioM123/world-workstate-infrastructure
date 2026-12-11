@@ -478,3 +478,12 @@ def test_transaction_history_records_each_transition_with_actor(world):
     assert history[0]["from"] is None
     assert all(h["at"] > 0 for h in history)
     assert [h["from"] for h in history[1:]] == [h["to"] for h in history[:-1]]
+
+
+def test_receipt_without_outcome_rejected(world):
+    # A receipt carrying only its key reports no outcome; observing it
+    # would move the transaction forward on no evidence.
+    key = _executing(world, "t1")
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(world, "t1", {"idempotency_key": key}, actor="agent-a")
+    assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
