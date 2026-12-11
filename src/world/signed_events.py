@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,6 +47,70 @@ __all__ = [
 
 GENESIS_PREV_HASH = "0" * 64
 _DOMAIN = "world.signed_event.v1"
+_HEX = frozenset("0123456789abcdef")
+
+
+def _require_str(name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    if not value.strip():
+        raise ValueError(f"{name} must be nonempty")
+    return value
+
+
+def _require_hash(name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    lowered = value.lower()
+    if len(lowered) != 64 or any(c not in _HEX for c in lowered):
+        raise ValueError(f"{name} must be 64 hex characters")
+    return lowered
+
+
+def _validate_payload(payload: Any) -> dict[str, Any]:
+    """Strict JSON only: string keys, finite numbers, no coercion.
+
+    ``json.dumps`` stringifies int/bool/None keys, so {1: "a"} and
+    {"1": "a"} used to produce identical signed bytes and one
+    signature covered two different payloads. Tuples coerced to
+    lists and NaN/Infinity emitted non-JSON tokens. All are
+    rejected here, iteratively so deep payloads do not recurse.
+    Returns an isolated deep copy.
+    """
+    if not isinstance(payload, dict):
+        raise TypeError("payload must be a dict")
+    seen: set[int] = set()
+    stack: list[Any] = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                raise ValueError("payload must not contain cycles or shared nodes")
+            seen.add(id(node))
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str):
+                    raise ValueError(
+                        f"payload keys must be strings, got {type(key).__name__}"
+                    )
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, bool) or node is None or isinstance(node, str):
+            pass
+        elif isinstance(node, int):
+            pass
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError("payload numbers must be finite")
+        else:
+            raise TypeError(
+                f"payload values must be JSON values, got {type(node).__name__}"
+            )
+    # Isolated copy via canonical round trip; payload is strict JSON.
+    return json.loads(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    )
 
 
 def _canonical_bytes(
@@ -64,7 +129,11 @@ def _canonical_bytes(
         "timestamp": timestamp,
     }
     return json.dumps(
-        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        body,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
     ).encode("utf-8")
 
 
@@ -76,6 +145,26 @@ class SignedEvent:
     prev_hash: str
     timestamp: str
     signature_hex: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "actor_id", _require_str("actor_id", self.actor_id))
+        object.__setattr__(
+            self, "event_type", _require_str("event_type", self.event_type)
+        )
+        object.__setattr__(self, "payload", _validate_payload(self.payload))
+        object.__setattr__(
+            self, "prev_hash", _require_hash("prev_hash", self.prev_hash)
+        )
+        object.__setattr__(
+            self, "timestamp", _require_str("timestamp", self.timestamp)
+        )
+        signature = self.signature_hex
+        if not isinstance(signature, str):
+            raise TypeError("signature_hex must be a string")
+        lowered = signature.lower()
+        if len(lowered) != 128 or any(c not in _HEX for c in lowered):
+            raise ValueError("signature_hex must be 128 hex characters")
+        object.__setattr__(self, "signature_hex", lowered)
 
     @property
     def event_hash(self) -> str:
@@ -94,7 +183,7 @@ class SignedEvent:
         return {
             "actor_id": self.actor_id,
             "event_type": self.event_type,
-            "payload": self.payload,
+            "payload": _validate_payload(self.payload),
             "prev_hash": self.prev_hash,
             "timestamp": self.timestamp,
             "signature_hex": self.signature_hex,
@@ -139,8 +228,8 @@ def sign_event(
     prev_hash: str,
     timestamp: str,
 ) -> SignedEvent:
-    if not isinstance(payload, dict):
-        raise TypeError("payload must be a dict")
+    if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
+        raise ValueError("secret_key must be 32 bytes")
     message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
     public_key = ed25519.publickey(secret_key)
     signature = ed25519.signature(message, secret_key, public_key)
@@ -155,6 +244,8 @@ def sign_event(
 
 
 def verify_event(event: SignedEvent, public_key: bytes) -> bool:
+    if not isinstance(public_key, (bytes, bytearray)) or len(public_key) != 32:
+        return False
     try:
         signature = bytes.fromhex(event.signature_hex)
     except (TypeError, ValueError):
