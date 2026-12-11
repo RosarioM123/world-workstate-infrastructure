@@ -364,3 +364,35 @@ def test_verify_check_exception_goes_to_review_not_propagate(world):
     rec = tx.verify(world, "t1", crashing, actor="agent-a")
     assert rec["status"] == tx.NEEDS_REVIEW
     assert "verifier exploded" in rec["review_reason"]
+
+
+# --- batch reconciliation engine --------------------------------------------
+
+
+def test_reconcile_all_classifies_every_executing_transaction(world):
+    _executing(world, "found")
+    _executing(world, "absent")
+    _executing(world, "unreachable")
+    _proposed(world, "not-started")
+
+    def lookup(key):
+        if key == "txkey-found":
+            return _receipt(key)
+        if key == "txkey-absent":
+            return None
+        raise ConnectionError("external record down")
+
+    report = tx.reconcile_all(world, lookup, actor="agent-b")
+    assert report["observed"] == ["found"]
+    assert report["retryable"] == ["absent"]
+    assert report["unknown"] == ["unreachable"]
+    assert report["skipped"] == ["not-started"]
+    assert tx.get_transaction(world, "found")["status"] == tx.OBSERVED
+    assert tx.get_transaction(world, "absent")["status"] == tx.AUTHORIZED
+    assert tx.get_transaction(world, "unreachable")["status"] == tx.NEEDS_REVIEW
+    assert tx.get_transaction(world, "not-started")["status"] == tx.PROPOSED
+
+
+def test_reconcile_all_empty_world_is_empty_report(world):
+    report = tx.reconcile_all(world, lambda key: None, actor="agent-b")
+    assert report == {"observed": [], "retryable": [], "unknown": [], "skipped": []}
