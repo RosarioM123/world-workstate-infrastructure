@@ -5,7 +5,7 @@ document whose every change is judged by optional invariants, with every
 verdict (COMMITTED or REJECTED) appended to a hash-chained log.
 """
 
-from . import ed25519, fieldcrypto
+from . import actors, adapters, benchmarks, ed25519, fieldcrypto, signed_events
 from .core import ConflictError, InvariantViolation, RedactedError, World
 from .handoff import (
     AgentState,
@@ -51,6 +51,10 @@ __version__ = "0.1.0"
 
 __all__ = [
     "HUMAN_REVIEWER_ACTOR",
+    "actors",
+    "adapters",
+    "benchmarks",
+    "signed_events",
     "AgentState",
     "Artifact",
     "Claim",
