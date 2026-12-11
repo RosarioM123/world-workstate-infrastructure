@@ -48,6 +48,7 @@ Guarantees and limits, stated plainly:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -66,7 +67,7 @@ NEEDS_REVIEW = "needs_review"
 
 _TRANSITIONS: dict[str, frozenset[str]] = {
     PROPOSED: frozenset({AUTHORIZED, ABORTED}),
-    AUTHORIZED: frozenset({EXECUTING, ABORTED}),
+    AUTHORIZED: frozenset({EXECUTING, ABORTED, NEEDS_REVIEW}),
     EXECUTING: frozenset({OBSERVED, AUTHORIZED, NEEDS_REVIEW}),
     OBSERVED: frozenset({VERIFIED, NEEDS_REVIEW}),
     VERIFIED: frozenset({COMMITTED, NEEDS_REVIEW}),
@@ -179,6 +180,7 @@ def _mutate(
         except KeyError:
             raise KeyError(f"unknown transaction {tx_id!r}") from None
         updated = change(_deepcopy_state(current))
+        updated["updated_at"] = time.time()
         new_records = dict(records)
         new_records[tx_id] = updated
         new_doc = dict(doc)
@@ -231,8 +233,17 @@ def propose(
     _require_str(kind, "kind")
     _require_str(actor, "actor")
     _require_payload(payload)
+    if "max_attempts" in payload:
+        cap = payload["max_attempts"]
+        if isinstance(cap, bool) or not isinstance(cap, int):
+            raise TypeError("payload max_attempts must be an integer")
+        if cap < 1:
+            raise ValueError("payload max_attempts must be at least 1")
     w = _coerce_world(world)
+    now = time.time()
     record: dict[str, Any] = {
+        "created_at": now,
+        "updated_at": now,
         "tx_id": tx_id,
         "kind": kind,
         "payload": _deepcopy_state(payload),
@@ -309,10 +320,28 @@ def begin_execution(world: World | str, tx_id: str, *, actor: str) -> str:
     """
     _require_str(actor, "actor")
     w = _coerce_world(world)
+    current = get_transaction(w, tx_id)
+    cap = current["payload"].get("max_attempts")
+    if (
+        current["status"] == AUTHORIZED
+        and cap is not None
+        and int(current["attempts"]) >= int(cap)
+    ):
+        flag_for_review(
+            w,
+            tx_id,
+            actor=actor,
+            reason=f"max_attempts {cap} reached; escalating instead of retrying",
+        )
+        raise TransactionError(
+            f"transaction {tx_id!r} reached max_attempts {cap}; "
+            "moved to needs_review"
+        )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         record = _move(record, EXECUTING)
         record["attempts"] = int(record["attempts"]) + 1
+        record["executing_since"] = time.time()
         return record
 
     updated = _mutate(w, tx_id, actor, f"begin execution {tx_id}", change)
@@ -545,3 +574,39 @@ def reconcile_all(
             continue
         report[classification].append(tx_id)
     return report
+
+
+def stale_executing(
+    world: World | str,
+    *,
+    max_age_seconds: float,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
+    """Executing transactions older than ``max_age_seconds``.
+
+    These are the crash suspects a successor should reconcile first.
+    Each returned record gains ``age_seconds``. A record written
+    before timestamps existed has no ``executing_since``; its age is
+    unknown, so it is always reported (with ``age_seconds`` None)
+    rather than silently assumed fresh.
+    """
+    if isinstance(max_age_seconds, bool) or not isinstance(
+        max_age_seconds, (int, float)
+    ):
+        raise TypeError("max_age_seconds must be a number")
+    if max_age_seconds < 0:
+        raise ValueError("max_age_seconds must not be negative")
+    w = _coerce_world(world)
+    moment = time.time() if now is None else now
+    stale: list[dict[str, Any]] = []
+    for record in list_transactions(w):
+        if record["status"] != EXECUTING:
+            continue
+        since = record.get("executing_since")
+        if since is None:
+            record["age_seconds"] = None
+            stale.append(record)
+        elif moment - float(since) > max_age_seconds:
+            record["age_seconds"] = moment - float(since)
+            stale.append(record)
+    return stale
