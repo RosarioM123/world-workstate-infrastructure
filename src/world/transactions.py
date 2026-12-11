@@ -383,6 +383,10 @@ def record_observation(
             raise TransactionError(
                 "receipt idempotency key does not match the transaction"
             )
+        if set(receipt) <= {"idempotency_key"}:
+            raise TransactionError(
+                "receipt carries no outcome beyond its idempotency key"
+            )
         record = _move(record, OBSERVED)
         record["receipt"] = _deepcopy_state(receipt)
         return record
