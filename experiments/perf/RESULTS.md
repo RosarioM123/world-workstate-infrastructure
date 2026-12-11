@@ -92,3 +92,20 @@ linearly in chain length; the vendored pure-Python Ed25519 is
 the bottleneck, as its module docstring already states. Adapter
 writes rewrite their document section per write, the same
 O(section) ledger-write cost as transactions.
+
+## Rotation, tip pinning, simulated benchmarks (2026-12-11, Day 30 16:00)
+
+Measured with `experiments/perf/bench_actors.py`, medians, same
+caveats as above.
+
+| operation | cost |
+|-----------|------|
+| make_rotation_certificate | 5.7 ms |
+| verify_rotation_certificate | 8.5 ms |
+| verify_chain, 10 events, 1 retired key | 95 ms (172 ms before the last-good-key cache) |
+| run_simulated, 12 seed tasks, 7 arms | 0.5 to 0.7 ms |
+
+Retired-key history initially doubled verification: every
+historical event failed against the current key before reaching
+its retired key. verify_chain now tries the last key that
+verified for that actor first, restoring near-baseline cost.
