@@ -73,7 +73,7 @@ def test_without_registry_behavior_is_unchanged(world):
 
 def test_denied_transition_writes_nothing(world, registry):
     propose(world, "tx1", "pay", {}, actor="alice", registry=registry)
-    before = world.version()
+    before = world.version
     with pytest.raises(PermissionDenied):
         authorize(world, "tx1", actor="eve", registry=registry)
-    assert world.version() == before
+    assert world.version == before
