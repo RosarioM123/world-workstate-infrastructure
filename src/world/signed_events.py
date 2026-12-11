@@ -40,6 +40,8 @@ __all__ = [
     "SignedEvent",
     "append_event",
     "load_events",
+    "make_rotation_certificate",
+    "verify_rotation_certificate",
     "sign_event",
     "verify_chain",
     "verify_event",
@@ -267,9 +269,27 @@ class ChainReport:
     failures: list[str]
 
 
-def verify_chain(events: list[SignedEvent], registry: ActorRegistry) -> ChainReport:
-    """Verify linkage, attribution, and revocation for a full chain."""
+def verify_chain(
+    events: list[SignedEvent],
+    registry: ActorRegistry,
+    *,
+    expected_tip: str | None = None,
+    expected_length: int | None = None,
+) -> ChainReport:
+    """Verify linkage, attribution, and revocation for a full chain.
+
+    Events signed with a retired (previous) key verify, so key
+    rotation does not invalidate history; revoked actors still
+    fail every event. A chain alone cannot prove it was not
+    truncated: pass ``expected_tip`` (the last event hash, or the
+    genesis hash for an empty chain) and/or ``expected_length``
+    from a trusted record to detect a cut tail.
+    """
     failures: list[str] = []
+    if expected_length is not None and len(events) != expected_length:
+        failures.append(
+            f"chain length {len(events)} does not match expected {expected_length}"
+        )
     expected_prev = GENESIS_PREV_HASH
     for index, event in enumerate(events):
         label = f"event {index} ({event.actor_id}/{event.event_type})"
@@ -280,12 +300,91 @@ def verify_chain(events: list[SignedEvent], registry: ActorRegistry) -> ChainRep
             failures.append(f"{label}: actor is not registered")
         elif actor.revoked:
             failures.append(f"{label}: actor is revoked")
-        elif actor.public_key_hex is None:
+        elif not actor.all_public_key_hexes:
             failures.append(f"{label}: actor has no registered public key")
-        elif not verify_event(event, bytes.fromhex(actor.public_key_hex)):
+        elif not any(
+            verify_event(event, bytes.fromhex(key))
+            for key in actor.all_public_key_hexes
+        ):
             failures.append(f"{label}: signature does not verify")
         expected_prev = event.event_hash
+    if expected_tip is not None and expected_prev != expected_tip.lower():
+        failures.append("chain tip does not match the expected tip (truncated?)")
     return ChainReport(ok=not failures, checked=len(events), failures=failures)
+
+
+_ROTATION_DOMAIN = "world.key_rotation.v1"
+
+
+def _rotation_bytes(
+    actor_id: str, old_public_key_hex: str, new_public_key_hex: str, timestamp: str
+) -> bytes:
+    body = {
+        "domain": _ROTATION_DOMAIN,
+        "actor_id": actor_id,
+        "old_public_key_hex": old_public_key_hex,
+        "new_public_key_hex": new_public_key_hex,
+        "timestamp": timestamp,
+    }
+    return json.dumps(
+        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def make_rotation_certificate(
+    *,
+    actor_id: str,
+    old_secret_key: bytes,
+    new_public_key_hex: str,
+    timestamp: str,
+) -> dict[str, Any]:
+    """Certificate, signed by the old key, authorizing a key rotation.
+
+    Proves the old key holder endorsed the new key. It does not
+    prove the old key was not already stolen; that is exactly the
+    case revocation exists for.
+    """
+    _require_str("actor_id", actor_id)
+    _require_str("timestamp", timestamp)
+    if not isinstance(old_secret_key, (bytes, bytearray)) or len(old_secret_key) != 32:
+        raise ValueError("old_secret_key must be 32 bytes")
+    new_key = bytes.fromhex(new_public_key_hex).hex()
+    if len(bytes.fromhex(new_key)) != 32:
+        raise ValueError("new_public_key_hex must encode 32 bytes")
+    old_public = ed25519.publickey(bytes(old_secret_key))
+    message = _rotation_bytes(actor_id, old_public.hex(), new_key, timestamp)
+    signature = ed25519.signature(message, bytes(old_secret_key), old_public)
+    return {
+        "actor_id": actor_id,
+        "old_public_key_hex": old_public.hex(),
+        "new_public_key_hex": new_key,
+        "timestamp": timestamp,
+        "signature_hex": signature.hex(),
+    }
+
+
+def verify_rotation_certificate(
+    certificate: Any, expected_old_public_key_hex: str
+) -> bool:
+    """Check a rotation certificate against the expected old key."""
+    try:
+        if not isinstance(certificate, dict):
+            return False
+        old_key = bytes.fromhex(expected_old_public_key_hex)
+        if len(old_key) != 32:
+            return False
+        if certificate["old_public_key_hex"] != old_key.hex():
+            return False
+        message = _rotation_bytes(
+            certificate["actor_id"],
+            certificate["old_public_key_hex"],
+            certificate["new_public_key_hex"],
+            certificate["timestamp"],
+        )
+        signature = bytes.fromhex(certificate["signature_hex"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return ed25519.checkvalid(signature, message, old_key)
 
 
 EVENTS_KEY = "signed_events"
