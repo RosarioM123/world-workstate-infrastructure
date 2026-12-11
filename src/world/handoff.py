@@ -1272,6 +1272,7 @@ def packet_from_state(
     world_name: str = "",
     rejected: list[dict[str, Any]] | None = None,
     transactions: list[dict[str, Any]] | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the provider-neutral continuation packet for a handoff state.
 
@@ -1416,6 +1417,16 @@ def packet_from_state(
     }
     if transactions is not None:
         packet["transactions"] = [dict(t) for t in transactions]
+    # Derived freshness view: a successor must see that evidence aged
+    # out, and which claims need re-verification, without asking.
+    from .freshness import evidence_freshness, reverification_triggers
+
+    packet["stale_evidence"] = [
+        r["evidence_id"]
+        for r in evidence_freshness(state, now=now)
+        if r["status"] == "stale"
+    ]
+    packet["reverification_triggers"] = reverification_triggers(state, now=now)
     return packet
 
 
