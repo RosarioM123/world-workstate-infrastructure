@@ -121,6 +121,8 @@ class Actor:
     def from_dict(cls, data: dict[str, Any]) -> Actor:
         if not isinstance(data, dict):
             raise ValueError("actor record must be a dict")
+        if "actor_id" not in data:
+            raise ValueError("actor record is missing actor_id")
         return cls(
             actor_id=data["actor_id"],
             roles=frozenset(Role(value) for value in data.get("roles", [])),
