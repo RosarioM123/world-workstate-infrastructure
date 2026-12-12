@@ -56,8 +56,7 @@ def evidence_freshness(
         ):
             raise TypeError("max_age_seconds must be a number or None")
         if (
-            isinstance(max_age_seconds, float)
-            and not math.isfinite(max_age_seconds)
+            isinstance(max_age_seconds, float) and not math.isfinite(max_age_seconds)
         ) or max_age_seconds < 0:
             raise ValueError("max_age_seconds must be finite and nonnegative")
     seen_ids: set[str] = set()

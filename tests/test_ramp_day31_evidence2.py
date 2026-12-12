@@ -120,9 +120,7 @@ def test_validated_assumption_requires_supporting_evidence():
                 objective="o",
                 evidence=[Evidence(claim="no", id="e1", stance="contradicts")],
                 assumptions=[
-                    Assumption(
-                        text="c", id="a3", status="validated", validated_by="e1"
-                    )
+                    Assumption(text="c", id="a3", status="validated", validated_by="e1")
                 ],
             )
         )
@@ -137,8 +135,7 @@ def test_stale_assumption_surfaces():
     assert report["stale_assumptions"] == ["a1"]
     triggers = reverification_triggers(s, now=NOW)
     assert any(
-        t["subject_kind"] == "assumption" and "stale" in t["reason"]
-        for t in triggers
+        t["subject_kind"] == "assumption" and "stale" in t["reason"] for t in triggers
     )
 
 

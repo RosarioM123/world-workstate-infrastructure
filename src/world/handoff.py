@@ -1655,9 +1655,7 @@ def packet_from_state(
                 )
             seq = row.get("seq")
             if isinstance(seq, bool) or not isinstance(seq, int):
-                raise ValueError(
-                    f"rejected row seq must be an int, got {seq!r}"
-                )
+                raise TypeError(f"rejected row seq must be an int, got {seq!r}")
             for field_name in ("actor", "note"):
                 if field_name in row and not isinstance(row[field_name], str):
                     raise TypeError(f"rejected row {field_name} must be a string")
@@ -1903,8 +1901,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             return []
         if not isinstance(value, list):
             raise TypeError(
-                f"packet section {key!r} must be a list, "
-                f"got {type(value).__name__}"
+                f"packet section {key!r} must be a list, got {type(value).__name__}"
             )
         for entry in value:
             if key in _STRING_SECTIONS:

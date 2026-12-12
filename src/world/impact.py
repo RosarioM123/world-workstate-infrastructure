@@ -84,6 +84,7 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
 
     for e in state.evidence:
         add(e.source_id, e.id)
+        add(e.id, e.challenges or "")
     for c in state.claims:
         for eid in c.evidence_ids:
             add(eid, c.id)
@@ -116,11 +117,13 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
     """
     dependents: dict[tuple[str, str], list[tuple[str, str]]] = {}
 
-    def add(dependency: tuple[str, str | None], dependent: tuple[str, str]) -> None:
+    def add(
+        dependency: tuple[str, str | None], dependent: tuple[str, str | None]
+    ) -> None:
         if dependency[1] and dependent[1]:
             bucket = dependents.setdefault((dependency[0], dependency[1]), [])
             if dependent not in bucket:
-                bucket.append(dependent)
+                bucket.append((dependent[0], dependent[1]))
 
     for e in state.evidence:
         add(("source", e.source_id), ("evidence", e.id))
