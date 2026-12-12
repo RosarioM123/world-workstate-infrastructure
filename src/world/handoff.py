@@ -1048,26 +1048,6 @@ def validate_state(state: AgentState) -> None:
                     f"evidence {e.id or e.claim!r} challenges unknown "
                     f"evidence id {e.challenges!r}"
                 )
-    evidence_by_id = {e.id: e for e in state.evidence if e.id}
-    for c in state.claims:
-        if c.verification != "verified":
-            continue
-        if c.status != "asserted":
-            raise ValueError(
-                f"claim {c.id or c.text!r} is marked verified but its "
-                f"status is {c.status!r}: only an asserted claim can "
-                "read as verified"
-            )
-        if not any(
-            (item := evidence_by_id.get(eid)) is not None
-            and item.stance == "supports"
-            for eid in c.evidence_ids
-        ):
-            raise ValueError(
-                f"claim {c.id or c.text!r} is marked verified but cites "
-                "no supporting evidence"
-            )
-
     claims_by_id = {c.id: c for c in state.claims if c.id}
     claim_successors: dict[str, list[str]] = {}
     for c in state.claims:
@@ -1110,6 +1090,26 @@ def validate_state(state: AgentState) -> None:
             seen_claims.add(cur_claim)
             nxt_claim = claims_by_id.get(cur_claim)
             cur_claim = nxt_claim.supersedes if nxt_claim is not None else None
+
+    evidence_by_id = {e.id: e for e in state.evidence if e.id}
+    for c in state.claims:
+        if c.verification != "verified":
+            continue
+        if c.status != "asserted":
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but its "
+                f"status is {c.status!r}: only an asserted claim can "
+                "read as verified"
+            )
+        if not any(
+            (item := evidence_by_id.get(eid)) is not None
+            and item.stance == "supports"
+            for eid in c.evidence_ids
+        ):
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but cites "
+                "no supporting evidence"
+            )
 
     subject_sections = {
         "claim": claim_ids,
