@@ -7,6 +7,29 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Third adversarial hardening pass (2026-12-12, Mission Day 31,
+  07:00 ramp session, suite 1378 to 1533): small-order Ed25519
+  public keys were forgeable by anyone and accepted by the actor
+  registry, chain verifier, and rotation certificates; decode now
+  rejects non-canonical points and verification requires the prime
+  subgroup. Concurrent writers could bypass invariants (judgment
+  was lock-free with no recheck); updates re-judge when committed
+  state moves, and checkpoint pins inside its transaction. CLI
+  export could destroy another world database or its own via
+  hardlink; server string "false" flags enabled unauthenticated
+  writes; unknown server fields silently dropped the OCC guard;
+  encrypt_fields left secrets plaintext behind dotted-prefix keys;
+  benchmark ground truth with a wrong key scored a perfect 1.0;
+  idempotency replay after a document wipe returned false success;
+  saga compensation squats with the wrong payload counted as
+  compensated; record_observation poisoned the receipt store
+  before validating; reconcile_all aborted on one bad record.
+  Evidence: anonymous challengers were inert, approve_decision
+  checked only direct successors, branching supersession hid
+  revisions, validated assumptions needed no supporting evidence,
+  provenance hid removals. Merkle inclusion leaves now bind seq
+  (roots change versus older versions; legacy leaf-only proofs
+  still verify but claim no seq).
 - Second adversarial hardening pass (2026-12-11, Mission Day 30,
   22:00 ramp session, suite 1270 to 1378): empty API key no
   longer disables server auth, non-ASCII keys compare as bytes,

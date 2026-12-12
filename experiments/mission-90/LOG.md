@@ -2672,3 +2672,24 @@ before session + 29 this session = 129; shortfall against 200
 reported, not padded. Next: adapter conformance against real
 frameworks when installable, live benchmark runs when
 credentials exist, sign_tip minimum key length decision.
+
+## Day 31 07:00 ramp session (2026-12-12)
+
+Three parallel adversarial probes confirmed 44 bugs across
+evidence, auth/transactions, and core/cli/server surfaces;
+fixed test-first in three worktrees by file area plus a
+second-pass evidence round, merged linearly. Headlines:
+small-order Ed25519 keys forgeable by anyone (prime-subgroup
+check now required); concurrent writers bypassed invariants
+(re-judgment when committed state moves); CLI export could
+destroy another world database or its own via hardlink;
+server string "false" flags enabled unauthenticated writes;
+benchmark wrong-key ground truth scored perfect 1.0;
+idempotency replay false success after document wipe; saga
+wrong-payload compensation squat. Suite 1378 to 1533 (155 new
+tests), ruff and mypy clean. Daily total so far: 33 this
+session; shortfall against 200 reported, not padded. Perf:
+checkvalid about 8.5 to 12.0 ms with subgroup check; 300
+invariant-guarded updates in 0.159 s. Next: adapter
+conformance against real frameworks when installable, live
+benchmark runs when credentials exist.
