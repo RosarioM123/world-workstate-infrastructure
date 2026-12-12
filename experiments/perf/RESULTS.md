@@ -124,3 +124,20 @@ Medians on the mission VM, Python 3.12.3, inline timing script
 Key uniqueness is a linear scan over registered actors per
 registration, so bulk registration is O(n^2) in actor count;
 fine at registry scale, recorded rather than hidden.
+
+## Hardening paths (2026-12-11, Day 30 22:00)
+
+Medians on the mission VM, Python 3.12.3, inline timing script
+(not committed). Local yardstick only.
+
+| operation | cost |
+|-----------|------|
+| validate_state, 100 evidence/claims/decisions (roundtrip gate) | 3.2 ms |
+| packet_from_state, same state | 2.4 ms |
+| 200 updates with v2 row hash | 97 ms total |
+| verify, 200-row v2 chain | 2.3 ms |
+
+The validate_state roundtrip gate is the visible new cost: it
+re-parses the serialized state so a mutated object cannot save
+unloadable. At handoff scale this is milliseconds; states with
+thousands of entities pay linearly, recorded rather than hidden.

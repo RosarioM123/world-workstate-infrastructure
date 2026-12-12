@@ -7,6 +7,36 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Second adversarial hardening pass (2026-12-11, Mission Day 30,
+  22:00 ramp session, suite 1270 to 1378): empty API key no
+  longer disables server auth, non-ASCII keys compare as bytes,
+  failed auth counts toward the write limit, body cap checked
+  before buffering; row hash v2 length-prefixes fields so
+  actor/note boundary tampering is detected (legacy rows still
+  verify, C# verifier updated to match); escrow records are
+  append-only; invariant dotted-key bypass and type-change
+  invisibility (1 vs True vs 1.0) closed; lone surrogates and
+  non-JSON types rejected at write; encryption overlap, aliasing,
+  non-canonical index, and envelope-shaped plaintext traps
+  closed; fieldcrypto v2 length-prefixed MAC (v1 decrypts),
+  strict keys and base64. Evidence: research support status
+  delegates to provenance (no divergence), validate_state
+  roundtrip gate so mutated states cannot save unloadable,
+  challenges targets and ambiguous serves validated, packet and
+  text carry verifications, stale warnings, triggers, and all
+  next actions, freshness uses claim-mediated support, diff and
+  provenance cover verifications and scalars, direct
+  contradictors and contested claims flag as challenged,
+  challenge leaves historical claims untouched. Cross-module:
+  registry replacement gated on ADMIN with revocations
+  preserved, append_event validates against the persisted
+  registry, retired keys cannot sign after rotation, saga
+  compensation squats reported and replanned, verify only from
+  observed with a real bool, adapter lineage from config,
+  benchmark duplicate ids rejected. Measured costs in
+  `experiments/perf/RESULTS.md`.
+
+### Fixed
 - Adversarial hardening across the Day 30 modules (2026-12-11,
   Mission Day 30, 19:00 ramp session, suite 1206 to 1270):
   receipt-bearing transactions can no longer be re-authorized,

@@ -2653,3 +2653,22 @@ freshness, orphaned challenges, shared actor keys, fingerprint
 collisions. Suite 1206 to 1270, ruff and mypy clean on changed
 code. Next: adapter conformance against real frameworks when
 installable, live benchmark runs when credentials exist.
+
+## Day 30 22:00 ramp session (2026-12-11)
+
+Three parallel adversarial probes (core/server/cli/invariants/
+fieldcrypto, evidence depth, cross-module interactions)
+confirmed 54 bugs; fixed in three worktrees by file area,
+test-first, then merged. Headlines: empty API key disabled
+server auth; row hash v2 length-prefixes fields (actor/note
+boundary tamper was undetectable; legacy rows still verify,
+C# verifier updated); escrow overwrite destroyed decryption;
+invariant dotted-key bypass; research support status diverged
+from provenance; mutated states saved unloadable (roundtrip
+gate); save_registry and append_event ungated; retired keys
+signed after rotation; saga compensation squat. Suite 1270 to
+1378 (108 new tests), ruff and mypy clean. Daily total: 100
+before session + 29 this session = 129; shortfall against 200
+reported, not padded. Next: adapter conformance against real
+frameworks when installable, live benchmark runs when
+credentials exist, sign_tip minimum key length decision.
