@@ -129,8 +129,21 @@ def _utcnow() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _reject_surrogates(value: str, label: str) -> None:
+    """Reject lone surrogates, which cannot be encoded as UTF-8.
+
+    A state string with a lone surrogate used to commit (canonical
+    JSON escapes it) and then crash every read that encodes UTF-8;
+    an actor with one crashed the row hash. Reject at write time.
+    """
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{label} must not contain lone surrogates") from None
+
+
 def _require_string_keys(state: dict[str, Any]) -> None:
-    """Reject non-string dict keys anywhere in ``state``.
+    """Reject non-string dict keys and non-JSON values in ``state``.
 
     ``json.dumps`` silently stringifies int, bool, None, and float
     keys, so ``update({1: "a"})`` used to commit ``{"1": "a"}``
@@ -153,9 +166,10 @@ def _require_string_keys(state: dict[str, Any]) -> None:
     stack: list[Any] = [state]
     while stack:
         node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
         if isinstance(node, dict):
             for key, value in node.items():
                 if type(key) is not str and not isinstance(key, str):
@@ -167,10 +181,23 @@ def _require_string_keys(state: dict[str, Any]) -> None:
                         "state keys must be strings, got "
                         f"{type(key).__name__} key {key!r:.80}"
                     )
-                if isinstance(value, (dict, list)):
-                    stack.append(value)
+                _reject_surrogates(key, "state key")
+                stack.append(value)
         elif isinstance(node, list):
-            stack.extend(item for item in node if isinstance(item, (dict, list)))
+            stack.extend(node)
+        elif isinstance(node, str):
+            _reject_surrogates(node, "state string")
+        elif node is None or isinstance(node, (bool, int, float)):
+            pass
+        else:
+            # Tuples, sets, bytes, and other non-JSON types were
+            # silently coerced by json.dumps (tuple to list) or
+            # crashed it; the stored document must be the document
+            # the caller wrote.
+            raise ValueError(
+                "state values must be JSON types (object, array, "
+                f"string, number, bool, null), got {type(node).__name__}"
+            )
 
 
 def _canonical(state: dict[str, Any]) -> str:
@@ -211,11 +238,26 @@ def _loads_state(text: str) -> dict[str, Any]:
     stored-state parse in this module goes through here.
     """
     try:
-        return json.loads(text)
+        parsed = json.loads(text)
     except RecursionError as e:
         raise ValueError(
             "stored state nested too deeply to parse on this interpreter"
         ) from e
+    # A row written before surrogate rejection (or tampered) can hold
+    # lone surrogates; serving it crashes UTF-8 encoding downstream,
+    # so report it cleanly here. Iterative, like the write-side walk.
+    stack: list[Any] = [parsed]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                _reject_surrogates(key, "stored state key")
+                stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            _reject_surrogates(node, "stored state string")
+    return parsed
 
 
 def _deepcopy_state(value: Any) -> Any:
@@ -264,6 +306,34 @@ def _deepcopy_child(
 _MISSING: Any = object()  # sentinel: path absent (distinct from JSON null)
 
 
+def _is_index_part(part: str) -> bool:
+    """Only ASCII digits index a list.
+
+    ``str.isdigit`` also accepts Unicode digits (superscript two,
+    Arabic-Indic digits) that ``int()`` then rejects or misparses,
+    crashing path resolution; those parts are dict keys. The length
+    cap keeps a thousands-of-digits part from tripping int
+    conversion limits; no in-memory list is that long.
+    """
+    return part.isascii() and part.isdigit() and len(part) <= 18
+
+
+def _json_equal(a: Any, b: Any) -> bool:
+    """Canonical-JSON equality: 1, True, and 1.0 are distinct."""
+    if a is b:
+        return True
+    try:
+        return _canonical_value(a) == _canonical_value(b)
+    except (TypeError, ValueError, RecursionError):
+        return type(a) is type(b) and a == b
+
+
+def _canonical_value(value: Any) -> str:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+
+
 def _get_path(doc: Any, path: str) -> Any:
     """Resolve a dot-separated path; ``_MISSING`` when absent.
 
@@ -280,7 +350,7 @@ def _get_path(doc: Any, path: str) -> Any:
                 return _MISSING
             cur = cur[part]
         elif isinstance(cur, list):
-            if not part.isdigit():
+            if not _is_index_part(part):
                 return _MISSING
             idx = int(part)
             if idx >= len(cur):
@@ -306,7 +376,7 @@ def _set_path(doc: Any, path: str, value: Any) -> None:
                 raise ValueError(f"path {path!r} does not exist")
             cur = cur[part]
         elif isinstance(cur, list):
-            if not part.isdigit() or int(part) >= len(cur):
+            if not _is_index_part(part) or int(part) >= len(cur):
                 raise ValueError(f"path {path!r} does not exist")
             cur = cur[int(part)]
         else:
@@ -317,7 +387,7 @@ def _set_path(doc: Any, path: str, value: Any) -> None:
             raise ValueError(f"path {path!r} does not exist")
         cur[last] = value
     elif isinstance(cur, list):
-        if not last.isdigit() or int(last) >= len(cur):
+        if not _is_index_part(last) or int(last) >= len(cur):
             raise ValueError(f"path {path!r} does not exist")
         cur[int(last)] = value
     else:
@@ -338,6 +408,42 @@ def _row_hash(
     status: str,
     state_text: str,
 ) -> str:
+    """Hash one row (v2): length-prefixed fields, actor None distinct.
+
+    The v1 scheme joined fields with newlines and mapped actor None
+    to "", so shifting text across the actor/note boundary (actor
+    None + note "x\\ny" versus actor "x" + note "y") produced the
+    same hash and a tampered row verified. Length prefixes make
+    every boundary unambiguous. Verification also accepts the v1
+    hash (see verify_report) so chains written before v2 still
+    verify; that dual acceptance is safe because a v1 hash still
+    binds the exact legacy payload, and new rows are only ever
+    written with v2, so the boundary ambiguity cannot be introduced
+    into new rows. It does mean a pre-v2 row retains its v1
+    ambiguity until rewritten, which is inherent to not rewriting
+    history.
+    """
+    out = bytearray(b"world-row-v2")
+    for field in (prev_hash, str(seq), timestamp, actor, note, status, state_text):
+        if field is None:
+            out += b"N"
+        else:
+            raw = field.encode("utf-8")
+            out += b"S" + len(raw).to_bytes(8, "big") + raw
+    return hashlib.sha256(bytes(out)).hexdigest()
+
+
+def _row_hash_legacy(
+    *,
+    prev_hash: str,
+    seq: int,
+    timestamp: str,
+    actor: str | None,
+    note: str,
+    status: str,
+    state_text: str,
+) -> str:
+    """The pre-v2 newline-joined hash; verification only, never written."""
     payload = "\n".join(
         [prev_hash, str(seq), timestamp, actor or "", note or "", status, state_text]
     )
@@ -405,6 +511,11 @@ def _validate_write_metadata(
     _require_str(note, "note")
     _require_optional_int(expected_version, "expected_version")
     _require_optional_str(idempotency_key, "idempotency_key")
+    if actor is not None:
+        _reject_surrogates(actor, "actor")
+    _reject_surrogates(note, "note")
+    if idempotency_key is not None:
+        _reject_surrogates(idempotency_key, "idempotency_key")
 
 
 def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
@@ -433,6 +544,51 @@ def _require_bytes_like(value: Any, label: str) -> bytes:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
     raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
+
+
+_HEX_HASH_RE = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _is_hex_hash(value: Any) -> bool:
+    return isinstance(value, str) and _HEX_HASH_RE.fullmatch(value) is not None
+
+
+def _leaf_bytes(value: Any, seq: int) -> bytes:
+    """Row hash as bytes; a tampered non-hex hash is a clean error.
+
+    Consistent with verify_report naming the broken row instead of a
+    raw ValueError from bytes.fromhex with no seq context.
+    """
+    if not _is_hex_hash(value):
+        raise ValueError(f"row hash at seq {seq} is not valid hex: {value!r:.80}")
+    return bytes.fromhex(value)
+
+
+def _parse_tip_fields(
+    tip: dict[str, Any],
+) -> tuple[str, int, str, str, str | None] | None:
+    """Strictly parse a signed tip: no int()/str() coercion.
+
+    ``seq`` 1.9, True, and "1" used to coerce to 1 and verify; a
+    signed tip is machine-produced JSON, so mistyped fields are
+    forged or corrupt, not alternate spellings.
+    """
+    name, seq, tip_hash, sig = (
+        tip.get("name"),
+        tip.get("seq"),
+        tip.get("hash"),
+        tip.get("sig"),
+    )
+    kid = tip.get("kid")
+    if not isinstance(name, str) or not isinstance(tip_hash, str):
+        return None
+    if not isinstance(sig, str) or type(seq) is not int:
+        return None
+    if kid is not None and not isinstance(kid, str):
+        return None
+    if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+        return None
+    return name, seq, tip_hash, sig, kid
 
 
 class World:
@@ -657,7 +813,11 @@ class World:
             violation: InvariantViolation | None = None
             for inv in self._invariants:
                 try:
-                    inv(old, state)
+                    # Judge copies: an invariant that mutates its
+                    # arguments must not mutate the caller's dict or
+                    # the document other invariants judge. The stored
+                    # row is the pre-judgment canonical text either way.
+                    inv(_deepcopy_state(old), _deepcopy_state(state))
                 except InvariantViolation as e:
                     violation = e
                     break
@@ -755,6 +915,13 @@ class World:
             except TypeError as e:
                 raise ValueError(f"state is not JSON-serializable: {e}") from e
         if not validated:
+            if expected_version is not None:
+                current = self.version
+                if expected_version != current:
+                    raise ConflictError(
+                        f"expected version {expected_version}, "
+                        f"current is {current}"
+                    )
             return []
         seqs: list[int] = []
         with closing(self._connect()) as cx:
@@ -774,7 +941,7 @@ class World:
                     violation: InvariantViolation | None = None
                     for inv in self._invariants:
                         try:
-                            inv(old, state)
+                            inv(_deepcopy_state(old), _deepcopy_state(state))
                         except InvariantViolation as e:
                             violation = e
                             break
@@ -1097,7 +1264,7 @@ class World:
             newer_val: Any = None
             for r in rows:
                 val = _get_path(_loads_state(r["state"]), path)
-                if newer is not None and newer_val != val:
+                if newer is not None and not _json_equal(newer_val, val):
                     return self._blame_hit(path, newer, val, newer_val)
                 newer, newer_val = r, val
             if newer is not None and newer_val is not _MISSING:
@@ -1162,16 +1329,43 @@ class World:
                         "seq": int(r["seq"]),
                         "reason": "prev_hash mismatch",
                     }
-                expected = _row_hash(
-                    prev_hash=r["prev_hash"],
-                    seq=int(r["seq"]),
-                    timestamp=r["timestamp"],
-                    actor=r["actor"],
-                    note=r["note"],
-                    status=r["status"],
-                    state_text=r["state"],
+                # A tampered row can hold BLOBs or other non-text in
+                # text columns; report a mismatch instead of crashing
+                # the hash computation on raw bytes.
+                fields_ok = (
+                    isinstance(r["timestamp"], str)
+                    and (r["actor"] is None or isinstance(r["actor"], str))
+                    and isinstance(r["note"], str)
+                    and isinstance(r["status"], str)
+                    and isinstance(r["state"], str)
+                    and isinstance(r["hash"], str)
                 )
-                if r["hash"] != expected:
+                matched = False
+                if fields_ok:
+                    try:
+                        matched = r["hash"] in (
+                            _row_hash(
+                                prev_hash=r["prev_hash"],
+                                seq=int(r["seq"]),
+                                timestamp=r["timestamp"],
+                                actor=r["actor"],
+                                note=r["note"],
+                                status=r["status"],
+                                state_text=r["state"],
+                            ),
+                            _row_hash_legacy(
+                                prev_hash=r["prev_hash"],
+                                seq=int(r["seq"]),
+                                timestamp=r["timestamp"],
+                                actor=r["actor"],
+                                note=r["note"],
+                                status=r["status"],
+                                state_text=r["state"],
+                            ),
+                        )
+                    except (UnicodeEncodeError, ValueError):
+                        matched = False
+                if not matched:
                     return {
                         "ok": False,
                         "seq": int(r["seq"]),
@@ -1214,6 +1408,8 @@ class World:
         verify. See :meth:`rotate_ed25519` for the rotation protocol.
         """
         raw = _coerce_key_bytes(key)
+        if not raw:
+            raise ValueError("signing key must not be empty")
         _require_optional_str(kid, "kid")
         with closing(self._connect()) as cx:
             row = cx.execute(
@@ -1249,14 +1445,10 @@ class World:
             return False
         raw = _coerce_key_bytes(key)
         _require_optional_str(expected_kid, "expected_kid")
-        try:
-            name = str(signed_tip["name"])
-            seq = int(signed_tip["seq"])
-            tip_hash = str(signed_tip["hash"])
-            sig = str(signed_tip["sig"])
-            tip_kid = signed_tip.get("kid")
-        except (KeyError, TypeError, ValueError):
+        parsed = _parse_tip_fields(signed_tip)
+        if parsed is None:
             return False
+        name, seq, tip_hash, sig, tip_kid = parsed
         if name != self._name:
             return False
         want_kid = (
@@ -1338,15 +1530,15 @@ class World:
             return False
         pub = _require_bytes_like(public_key, "public_key")
         _require_optional_str(expected_kid, "expected_kid")
+        if signed_tip.get("alg") != "ed25519":
+            return False
+        parsed = _parse_tip_fields(signed_tip)
+        if parsed is None:
+            return False
+        name, seq, tip_hash, sig_hex, tip_kid = parsed
         try:
-            if signed_tip.get("alg") != "ed25519":
-                return False
-            name = str(signed_tip["name"])
-            seq = int(signed_tip["seq"])
-            tip_hash = str(signed_tip["hash"])
-            sig = bytes.fromhex(str(signed_tip["sig"]))
-            tip_kid = signed_tip.get("kid")
-        except (KeyError, TypeError, ValueError):
+            sig = bytes.fromhex(sig_hex)
+        except ValueError:
             return False
         if name != self._name:
             return False
@@ -1430,17 +1622,22 @@ class World:
         if not isinstance(cert, dict):
             return False
         old_public_key = _require_bytes_like(old_public_key, "public_key")
+        if cert.get("alg") != "ed25519-rotation":
+            return False
+        if not all(
+            isinstance(cert.get(k), str)
+            for k in ("name", "hash", "old_kid", "new_kid", "new_pub", "sig")
+        ) or type(cert.get("seq")) is not int:
+            return False
+        name = cert["name"]
+        seq = cert["seq"]
+        tip_hash = cert["hash"]
+        old_kid = cert["old_kid"]
+        new_kid = cert["new_kid"]
         try:
-            if cert.get("alg") != "ed25519-rotation":
-                return False
-            name = str(cert["name"])
-            seq = int(cert["seq"])
-            tip_hash = str(cert["hash"])
-            old_kid = str(cert["old_kid"])
-            new_kid = str(cert["new_kid"])
-            new_pub = bytes.fromhex(str(cert["new_pub"]))
-            sig = bytes.fromhex(str(cert["sig"]))
-        except (KeyError, TypeError, ValueError):
+            new_pub = bytes.fromhex(cert["new_pub"])
+            sig = bytes.fromhex(cert["sig"])
+        except ValueError:
             return False
         if name != self._name:
             return False
@@ -1842,8 +2039,8 @@ class World:
         """
         with closing(self._connect()) as cx:
             leaves = [
-                bytes.fromhex(r["hash"])
-                for r in cx.execute("SELECT hash FROM versions ORDER BY seq")
+                _leaf_bytes(r["hash"], int(r["seq"]))
+                for r in cx.execute("SELECT seq, hash FROM versions ORDER BY seq")
             ]
         if not leaves:
             return hashlib.sha256(b"world:empty-merkle-root").hexdigest()
@@ -1873,7 +2070,7 @@ class World:
         if seq not in seqs:
             raise KeyError(f"no row with seq {seq}")
         idx = seqs.index(seq)
-        leaves = [bytes.fromhex(r["hash"]) for r in rows]
+        leaves = [_leaf_bytes(r["hash"], int(r["seq"])) for r in rows]
         siblings: list[dict[str, Any]] = []
         level = leaves
         while len(level) > 1:
@@ -1897,15 +2094,29 @@ class World:
 
     @staticmethod
     def verify_inclusion(proof: dict[str, Any]) -> bool:
-        """Check a proof from :meth:`inclusion_proof` without the database."""
-        try:
-            cur = bytes.fromhex(str(proof["leaf"]))
-            for s in proof["siblings"]:
-                sib = bytes.fromhex(str(s["hash"]))
-                if s["left"]:
-                    cur = World._merkle_parent(sib, cur)
-                else:
-                    cur = World._merkle_parent(cur, sib)
-            return cur.hex() == str(proof["root"])
-        except (KeyError, TypeError, ValueError):
+        """Check a proof from :meth:`inclusion_proof` without the database.
+
+        Leaf, root, and sibling hashes must be well-formed 64-char
+        hex; an empty leaf/root with no siblings used to verify
+        trivially. Empty siblings are valid only for a single-row
+        log, where leaf equals root.
+        """
+        if not isinstance(proof, dict):
             return False
+        leaf, root, siblings = proof.get("leaf"), proof.get("root"), proof.get("siblings")
+        if not _is_hex_hash(leaf) or not _is_hex_hash(root):
+            return False
+        if not isinstance(siblings, list):
+            return False
+        cur = bytes.fromhex(leaf)  # type: ignore[arg-type]
+        for s in siblings:
+            if not isinstance(s, dict) or not _is_hex_hash(s.get("hash")):
+                return False
+            if not isinstance(s.get("left"), bool):
+                return False
+            sib = bytes.fromhex(s["hash"])
+            if s["left"]:
+                cur = World._merkle_parent(sib, cur)
+            else:
+                cur = World._merkle_parent(cur, sib)
+        return hmac.compare_digest(cur.hex(), root.lower())  # type: ignore[union-attr]
