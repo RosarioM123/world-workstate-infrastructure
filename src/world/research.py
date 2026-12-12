@@ -105,10 +105,15 @@ def new_research_project(
     _require_str(thesis_rationale, "thesis_rationale")
     _require_str(bull_case, "bull_case")
     _require_str(bear_case, "bear_case")
-    if not company.strip():
-        raise ValueError("company must not be empty")
-    if not thesis.strip():
-        raise ValueError("thesis must not be empty")
+    for field_name, value in (
+        ("company", company),
+        ("objective", objective),
+        ("thesis", thesis),
+        ("bull_case", bull_case),
+        ("bear_case", bear_case),
+    ):
+        if not value.strip():
+            raise ValueError(f"{field_name} must not be empty")
     if tasks is not None:
         if isinstance(tasks, (str, bytes)) or not isinstance(tasks, (list, tuple)):
             raise TypeError(
@@ -119,6 +124,18 @@ def new_research_project(
                 raise TypeError(
                     f"tasks entries must be Task instances, got {type(task).__name__}"
                 )
+    if tasks:
+        seen_task_ids: set[str] = set()
+        for task in tasks:
+            if not task.id:
+                continue
+            if task.id in (THESIS_ID, BULL_CASE_ID, BEAR_CASE_ID, VALUATION_ID):
+                raise ValueError(
+                    f"task id {task.id!r} collides with a fixed project id"
+                )
+            if task.id in seen_task_ids:
+                raise ValueError(f"duplicate task id {task.id!r}")
+            seen_task_ids.add(task.id)
     if research_questions is not None:
         if isinstance(research_questions, (str, bytes)) or not isinstance(
             research_questions, (list, tuple)
@@ -149,6 +166,8 @@ def new_research_project(
         claim, source = valuation
         _require_str(claim, "valuation claim")
         _require_str(source, "valuation source")
+        if not claim.strip() or not source.strip():
+            raise ValueError("valuation claim and source must not be empty")
         evidence.append(
             Evidence(claim=claim, source=source, id=VALUATION_ID, kind="valuation")
         )
@@ -192,7 +211,13 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
     if not decision_id:
         raise KeyError("no decision with an empty id can be approved")
     out = deepcopy(state)
-    match = next((d for d in out.decisions if d.id == decision_id), None)
+    matches = [d for d in out.decisions if d.id == decision_id]
+    if len(matches) > 1:
+        raise ValueError(
+            f"duplicate decision id {decision_id!r}: approval would "
+            "silently pick the first of several decisions"
+        )
+    match = matches[0] if matches else None
     if match is None:
         raise KeyError(f"no decision with id {decision_id!r} in this state")
     if match.status != "proposed":
