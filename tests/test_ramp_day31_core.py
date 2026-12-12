@@ -424,7 +424,7 @@ def test_verify_tip_expected_kid_kidless_rejected(tmp_path):
 
 
 def test_verify_tip_ed25519_expected_kid_kidless_rejected(tmp_path):
-    pub, priv = create_keypair()
+    priv, pub = create_keypair()
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
     tip = w.sign_tip_ed25519(priv, kid="label")
@@ -449,14 +449,14 @@ def test_verify_tip_malformed_returns_false(tmp_path, tip):
     w.update({"a": 1})
     assert w.verify_tip(b"key", tip) is False
     assert w.verify_tip(123, {"name": "w"}) is False
-    pub, _priv = create_keypair()
+    _priv, pub = create_keypair()
     assert w.verify_tip_ed25519(pub, tip) is False
     assert w.verify_tip_ed25519("nope", {"alg": "ed25519"}) is False
 
 
 def test_rotation_custom_kids_verify(tmp_path):
-    old_pub, old_priv = create_keypair()
-    _new_pub, new_priv = create_keypair()
+    old_priv, old_pub = create_keypair()
+    new_priv, _new_pub = create_keypair()
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
     cert = w.rotate_ed25519(

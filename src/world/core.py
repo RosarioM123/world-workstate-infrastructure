@@ -714,14 +714,20 @@ def _is_hex_hash(value: Any) -> bool:
 
 
 def _leaf_bytes(value: Any, seq: int) -> bytes:
-    """Row hash as bytes; a tampered non-hex hash is a clean error.
+    """Merkle leaf for one row: a digest binding seq to the row hash.
 
-    Consistent with verify_report naming the broken row instead of a
-    raw ValueError from bytes.fromhex with no seq context.
+    The leaf used to be the raw row hash, so a proof's ``seq`` field
+    was unauthenticated decoration: relabeling a proof with another
+    seq still verified. The domain-separated digest makes the seq
+    part of what the root commits to. Roots computed by older
+    versions differ; that is inherent to binding the seq.
+    A tampered non-hex hash is a clean error naming the row.
     """
     if not _is_hex_hash(value):
         raise ValueError(f"row hash at seq {seq} is not valid hex: {value!r:.80}")
-    return bytes.fromhex(value)
+    return hashlib.sha256(
+        f"world-leaf-v2:{seq}:{value.lower()}".encode()
+    ).digest()
 
 
 def _parse_tip_fields(
@@ -1644,13 +1650,26 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        raw = _coerce_key_bytes(key)
-        _require_optional_str(expected_kid, "expected_kid")
+        try:
+            raw = _coerce_key_bytes(key)
+            _require_optional_str(expected_kid, "expected_kid")
+        except TypeError:
+            return False
+        if not raw:
+            # An empty HMAC key is forgeable by anyone; sign_tip
+            # refuses to create one, and verification must refuse
+            # to accept one.
+            return False
         parsed = _parse_tip_fields(signed_tip)
         if parsed is None:
             return False
         name, seq, tip_hash, sig, tip_kid = parsed
         if name != self._name:
+            return False
+        if expected_kid is not None and tip_kid is None:
+            # An explicit expected identity cannot be satisfied by a
+            # kidless tip. Kidless tips still verify when no
+            # expected_kid is given (pinned compatibility).
             return False
         want_kid = (
             expected_kid if expected_kid is not None else self._key_fingerprint(raw)
@@ -1729,8 +1748,13 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        pub = _require_bytes_like(public_key, "public_key")
-        _require_optional_str(expected_kid, "expected_kid")
+        try:
+            pub = _require_bytes_like(public_key, "public_key")
+            _require_optional_str(expected_kid, "expected_kid")
+        except TypeError:
+            return False
+        if len(pub) != 32:
+            return False
         if signed_tip.get("alg") != "ed25519":
             return False
         parsed = _parse_tip_fields(signed_tip)
@@ -1743,10 +1767,14 @@ class World:
             return False
         if name != self._name:
             return False
+        if expected_kid is not None and tip_kid is None:
+            return False
         want_kid = (
             expected_kid if expected_kid is not None else self._key_fingerprint(pub)
         )
         if tip_kid is not None and tip_kid != want_kid:
+            return False
+        if len(sig) != 64:
             return False
         if not _ed25519.checkvalid(sig, self._tip_message(name, seq, tip_hash), pub):
             return False
@@ -1815,14 +1843,20 @@ class World:
     ) -> bool:
         """Verify a rotation certificate from :meth:`rotate_ed25519`.
 
-        Checks the old key's signature over the rotation statement, that
-        the kids match the actual keys (no substitution), and that the
+        Checks the old key's signature over the rotation statement
+        (which covers the kid labels as issued, custom or fingerprint)
+        and that the
         certified ``(seq, hash)`` is still the chain's history (a rotation
         certified before a rollback does not validate a rewritten chain).
         """
         if not isinstance(cert, dict):
             return False
-        old_public_key = _require_bytes_like(old_public_key, "public_key")
+        try:
+            old_public_key = _require_bytes_like(old_public_key, "public_key")
+        except TypeError:
+            return False
+        if len(old_public_key) != 32:
+            return False
         if cert.get("alg") != "ed25519-rotation":
             return False
         if (
@@ -1845,11 +1879,21 @@ class World:
             return False
         if name != self._name:
             return False
+        if not old_kid or not new_kid:
+            return False
+        if len(new_pub) != 32 or len(sig) != 64:
+            return False
+        if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+            return False
+        # Kids are labels the rotation signature covers, not
+        # fingerprints the verifier re-derives: rotate_ed25519
+        # accepts custom old_kid/new_kid labels, and verification
+        # used to demand fingerprints, so such a certificate failed
+        # its own verification. The signature over (old_kid,
+        # new_kid, new_pub) is what binds them; tampering with a
+        # label breaks it. Key substitution is still impossible
+        # without the old private key.
         old_pub = old_public_key
-        if old_kid != self._key_fingerprint(old_pub):
-            return False
-        if new_kid != self._key_fingerprint(new_pub):
-            return False
         msg = (
             f"rotate:{name}:{seq}:{tip_hash}:{old_kid}:{new_kid}:{new_pub.hex()}"
         ).encode()
@@ -2426,8 +2470,10 @@ class World:
                 for i in range(0, len(level), 2)
             ]
             idx //= 2
+        row_hash = str(rows[seqs.index(seq)]["hash"])
         return {
             "seq": seq,
+            "hash": row_hash,
             "leaf": leaves[seqs.index(seq)].hex(),
             "siblings": siblings,
             "root": level[0].hex(),
@@ -2451,6 +2497,17 @@ class World:
         )
         if not _is_hex_hash(leaf) or not _is_hex_hash(root):
             return False
+        if "seq" in proof or "hash" in proof:
+            # A proof claiming a seq must authenticate it: the leaf
+            # is the digest of (seq, row hash), so a relabeled seq
+            # or a swapped row hash fails here. Proofs with neither
+            # field are legacy leaf-only proofs and claim no seq.
+            seq, row_hash = proof.get("seq"), proof.get("hash")
+            if type(seq) is not int or not _is_hex_hash(row_hash):
+                return False
+            expect_leaf = _leaf_bytes(row_hash, seq).hex()
+            if not hmac.compare_digest(expect_leaf, leaf.lower()):
+                return False
         if not isinstance(siblings, list):
             return False
         cur = bytes.fromhex(leaf)  # type: ignore[arg-type]
