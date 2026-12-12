@@ -222,7 +222,7 @@ def test_stale_executing_unknown_age_for_bad_timestamps(world):
     propose(world, "tx1", "pay", {}, actor="alice")
     authorize(world, "tx1", actor="bob")
     begin_execution(world, "tx1", actor="carol")
-    for bad in ("yesterday", True, 9999999999.0, float("nan")):
+    for bad in ("yesterday", True, 9999999999.0):  # NaN cannot be stored
         records = dict(world.state()["transactions"])
         records["tx1"] = {**records["tx1"], "executing_since": bad}
         _seed_records(world, records)

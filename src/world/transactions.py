@@ -43,8 +43,8 @@ Guarantees and limits, stated plainly:
 - Authorization is a recorded policy check inside this module
   (approval separation for transactions that declare
   ``requires_approval``). Passing ``registry=`` (an
-  :class:`world.actors.ActorRegistry`) to propose, authorize, or
-  begin_execution additionally requires the matching RBAC
+  :class:`world.actors.ActorRegistry`) to any transition
+  additionally requires the matching RBAC
   permission and writes nothing on denial. Without a registry,
   actor strings remain self-asserted, as documented before; the
   registry is authorization, and signed events
@@ -53,6 +53,7 @@ Guarantees and limits, stated plainly:
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from typing import Any
@@ -159,7 +160,8 @@ def live_transactions(
     return [
         _deepcopy_state(records[k])
         for k in sorted(records)
-        if records[k].get("status") in NON_TERMINAL_STATUSES
+        if isinstance(records[k], dict)
+        and records[k].get("status") in NON_TERMINAL_STATUSES
     ]
 
 
@@ -321,12 +323,25 @@ def authorize(
     if approver is not None:
         _require_str(approver, "approver")
     if registry is not None:
-        registry.require(
-            approver if approver is not None else actor, Permission.APPROVE
-        )
+        # The caller is gated, not only the approver string: naming
+        # a registered approver must not let an unregistered caller
+        # authorize. A distinct approver is gated too.
+        registry.require(actor, Permission.APPROVE)
+        if approver is not None and approver != actor:
+            registry.require(approver, Permission.APPROVE)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record.get("receipt") is not None:
+            # The external action already happened and its receipt
+            # is recorded. Re-authorizing would invite a duplicate
+            # execution that overwrites that receipt. Resolution
+            # from here is verify/commit or a new transaction that
+            # supersedes this one, never a silent retry.
+            raise TransactionError(
+                f"transaction {tx_id!r} already has a receipt; "
+                "it cannot be re-authorized or re-executed"
+            )
         if record["payload"].get("requires_approval"):
             if approver is None:
                 raise TransactionError(f"transaction {tx_id!r} requires an approver")
@@ -372,6 +387,11 @@ def begin_execution(
         )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record.get("receipt") is not None:
+            raise TransactionError(
+                f"transaction {tx_id!r} already has a receipt; "
+                "refusing to execute it again"
+            )
         record = _move(record, EXECUTING)
         record["attempts"] = int(record["attempts"]) + 1
         record["executing_since"] = time.time()
@@ -387,6 +407,7 @@ def record_observation(
     receipt: dict[str, Any],
     *,
     actor: str,
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move executing to observed, storing the external receipt.
 
@@ -395,6 +416,8 @@ def record_observation(
     a different action cannot complete this transaction.
     """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.EXECUTE)
     if not isinstance(receipt, dict):
         raise TypeError(f"receipt must be a dict, got {type(receipt).__name__}")
     w = _coerce_world(world)
@@ -478,15 +501,32 @@ def commit(
 
 
 def abort(
-    world: World | str, tx_id: str, *, actor: str, reason: str = ""
+    world: World | str,
+    tx_id: str,
+    *,
+    actor: str,
+    reason: str = "",
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
-    """Abort a transaction that has not executed (or is in review)."""
+    """Abort a transaction that has not executed (or is in review).
+
+    A transaction carrying a receipt cannot be aborted: the
+    external action happened, and aborting would record that it
+    did not. Compensate it instead.
+    """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.APPROVE)
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record.get("receipt") is not None:
+            raise TransactionError(
+                f"transaction {tx_id!r} already has a receipt; "
+                "it cannot be aborted, only compensated"
+            )
         record = _move(record, ABORTED)
         record["abort_reason"] = reason
         return record
@@ -495,10 +535,17 @@ def abort(
 
 
 def flag_for_review(
-    world: World | str, tx_id: str, *, actor: str, reason: str = ""
+    world: World | str,
+    tx_id: str,
+    *,
+    actor: str,
+    reason: str = "",
+    registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move an in-flight transaction to needs_review."""
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.VERIFY)
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
     w = _coerce_world(world)
@@ -517,6 +564,7 @@ def reconcile(
     lookup: Callable[[str], dict[str, Any] | None],
     *,
     actor: str,
+    registry: ActorRegistry | None = None,
 ) -> str:
     """Resolve an executing transaction whose outcome is unknown.
 
@@ -530,6 +578,8 @@ def reconcile(
     proof the action did not happen.
     """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.EXECUTE)
     if not callable(lookup):
         raise TypeError("lookup must be callable")
     w = _coerce_world(world)
@@ -586,6 +636,7 @@ def reconcile_all(
     lookup: Callable[[str], dict[str, Any] | None],
     *,
     actor: str,
+    registry: ActorRegistry | None = None,
 ) -> dict[str, list[str]]:
     """Reconcile every executing transaction; return a classified report.
 
@@ -600,6 +651,8 @@ def reconcile_all(
     ``authorized`` for a deliberate retry by the caller.
     """
     _require_str(actor, "actor")
+    if registry is not None:
+        registry.require(actor, Permission.EXECUTE)
     if not callable(lookup):
         raise TypeError("lookup must be callable")
     w = _coerce_world(world)
@@ -609,9 +662,19 @@ def reconcile_all(
         "unknown": [],
         "skipped": [],
     }
-    for record in list_transactions(w):
+    stored = _records(w.state())
+    for key in sorted(stored):
+        record = stored[key]
+        # One malformed stored record must not stop reconciliation
+        # of every other transaction after a crash. It is reported
+        # unknown under its mapping key and left untouched.
+        if not isinstance(record, dict) or not isinstance(
+            record.get("tx_id"), str
+        ):
+            report["unknown"].append(str(key))
+            continue
         tx_id = str(record["tx_id"])
-        if record["status"] != EXECUTING:
+        if record.get("status") != EXECUTING:
             report["skipped"].append(tx_id)
             continue
         try:
@@ -644,16 +707,30 @@ def stale_executing(
         max_age_seconds, (int, float)
     ):
         raise TypeError("max_age_seconds must be a number")
-    if max_age_seconds < 0:
-        raise ValueError("max_age_seconds must not be negative")
+    if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
+        raise ValueError("max_age_seconds must be finite and nonnegative")
+    if now is not None and (
+        isinstance(now, bool)
+        or not isinstance(now, (int, float))
+        or not math.isfinite(now)
+    ):
+        raise ValueError("now must be a finite number")
     w = _coerce_world(world)
-    moment = time.time() if now is None else now
+    moment = time.time() if now is None else float(now)
     stale: list[dict[str, Any]] = []
     for record in list_transactions(w):
-        if record["status"] != EXECUTING:
+        if not isinstance(record, dict) or record.get("status") != EXECUTING:
             continue
         since = record.get("executing_since")
-        if since is None:
+        # Missing, non-numeric, boolean, non-finite, or future
+        # timestamps (clock skew) have unknown age: always report,
+        # never silently assume fresh, never crash the scan.
+        if (
+            isinstance(since, bool)
+            or not isinstance(since, (int, float))
+            or not math.isfinite(since)
+            or since > moment
+        ):
             record["age_seconds"] = None
             stale.append(record)
         elif moment - float(since) > max_age_seconds:
