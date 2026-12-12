@@ -42,7 +42,7 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
 
     An existing ``transcript`` bucket must already have the shape
     this producer writes (a dict of lists of item dicts). Anything
-    else is rejected with ValueError instead of being silently
+    else is rejected instead of being silently
     replaced (losing whatever was recorded there) or crashing on
     append: strict validation over silent data loss.
     """
@@ -52,7 +52,7 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
         bucket = {}
         merged["transcript"] = bucket
     if not isinstance(bucket, dict):
-        raise ValueError(
+        raise TypeError(
             f"existing transcript bucket must be a dict, "
             f"got {type(bucket).__name__}: refusing to discard it"
         )

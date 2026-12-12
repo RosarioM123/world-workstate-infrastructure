@@ -182,9 +182,7 @@ def reverification_triggers(
         if not cited and not decision.claim_ids:
             continue  # no recorded basis at all; support checks own that
         missing_claim_ids = list(
-            dict.fromkeys(
-                cid for cid in decision.claim_ids if cid not in claims_by_id
-            )
+            dict.fromkeys(cid for cid in decision.claim_ids if cid not in claims_by_id)
         )
         verdict = assess(cited)
         if verdict is None and missing_claim_ids:

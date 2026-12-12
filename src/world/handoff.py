@@ -1107,12 +1107,12 @@ def validate_state(state: AgentState) -> None:
 
     for c in state.claims:
         if c.status in ("asserted", "contested") and c.supersedes is not None:
-            predecessor = claims_by_id[c.supersedes]
-            if predecessor.status in ("asserted", "contested"):
+            claim_predecessor = claims_by_id[c.supersedes]
+            if claim_predecessor.status in ("asserted", "contested"):
                 raise ValueError(
                     f"claim {c.id!r} is {c.status!r} and supersedes "
                     f"{c.supersedes!r}, which is still "
-                    f"{predecessor.status!r}: retire the predecessor "
+                    f"{claim_predecessor.status!r}: retire the predecessor "
                     "('superseded' or 'retracted') so the chain has "
                     "one live revision"
                 )

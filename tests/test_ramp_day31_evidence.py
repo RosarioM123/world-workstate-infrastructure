@@ -186,9 +186,7 @@ def test_freshness_decision_citing_missing_claim_triggers():
     state = AgentState(
         objective="o",
         evidence=[Evidence("x", id="e1", observed_at=FRESH)],
-        decisions=[
-            Decision("d", id="d1", evidence_ids=["e1"], claim_ids=["gone"])
-        ],
+        decisions=[Decision("d", id="d1", evidence_ids=["e1"], claim_ids=["gone"])],
     )
     triggers = reverification_triggers(state, now=NOW)
     decision_triggers = [t for t in triggers if t["subject_kind"] == "decision"]
@@ -217,9 +215,7 @@ def test_dead_claim_cocitation_does_not_challenge_live_decision(world):
             Evidence("x", id="e1", source="filing"),
             Evidence("no", id="e2", stance="contradicts"),
         ],
-        claims=[
-            Claim("dead", id="c1", status="retracted", evidence_ids=["e1", "e2"])
-        ],
+        claims=[Claim("dead", id="c1", status="retracted", evidence_ids=["e1", "e2"])],
         decisions=[Decision("d", id="d1", evidence_ids=["e1"])],
     )
     save_state(world, state)
@@ -269,7 +265,6 @@ def test_validated_at_dates_latest_contiguous_link(world):
     assert out["validated_at"]["introduced_by"] == "third"
 
 
-
 # --- research: builder strictness and approval ambiguity ---
 
 
@@ -313,7 +308,7 @@ def test_approve_decision_rejects_duplicate_ids():
 
 def test_merge_items_rejects_malformed_existing_bucket():
     item = {"kind": "DECISION", "speaker": "R", "text": "ship"}
-    with pytest.raises(ValueError, match="transcript"):
+    with pytest.raises(TypeError, match="transcript"):
         _merge_items({"transcript": "legacy text"}, [item])
     with pytest.raises(ValueError, match="transcript"):
         _merge_items({"transcript": {"decisions": "not a list"}}, [item])
