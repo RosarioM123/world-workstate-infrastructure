@@ -55,11 +55,12 @@ def _require_str(value: Any, name: str) -> str:
 def dependency_graph(state: AgentState) -> dict[str, list[str]]:
     """Who depends on whom, as an adjacency map over entity ids.
 
-    Keys are the ids of evidence, claims, decisions, assumptions,
-    and tasks; each value lists the ids that directly depend on
-    the key, in state order, deduplicated. The edges are exactly
-    the links the state records:
+    Keys are the ids of sources, evidence, claims, decisions,
+    assumptions, and tasks; each value lists the ids that directly
+    depend on the key, in state order, deduplicated. The edges are
+    exactly the links the state records:
 
+    - an evidence item depends on its ``source_id`` source;
     - a claim depends on each evidence item it cites;
     - a decision depends on each evidence item and claim it cites;
     - an assumption depends on the evidence that validated it;
@@ -81,6 +82,8 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
             if dependent not in bucket:
                 bucket.append(dependent)
 
+    for e in state.evidence:
+        add(e.source_id, e.id)
     for c in state.claims:
         for eid in c.evidence_ids:
             add(eid, c.id)
@@ -164,14 +167,22 @@ def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[An
             if dependent not in reached:
                 reached.add(dependent)
                 stack.append(dependent)
+    # Copies, not aliases: mutating a report entity must not
+    # rewrite the state the report was derived from.
     return {
-        "evidence": [e for e in state.evidence if ("evidence", e.id) in reached],
-        "claims": [c for c in state.claims if ("claim", c.id) in reached],
-        "decisions": [d for d in state.decisions if ("decision", d.id) in reached],
-        "assumptions": [
-            a for a in state.assumptions if ("assumption", a.id) in reached
+        "evidence": [
+            deepcopy(e) for e in state.evidence if ("evidence", e.id) in reached
         ],
-        "tasks": [task for task in state.tasks if ("task", task.id) in reached],
+        "claims": [deepcopy(c) for c in state.claims if ("claim", c.id) in reached],
+        "decisions": [
+            deepcopy(d) for d in state.decisions if ("decision", d.id) in reached
+        ],
+        "assumptions": [
+            deepcopy(a) for a in state.assumptions if ("assumption", a.id) in reached
+        ],
+        "tasks": [
+            deepcopy(task) for task in state.tasks if ("task", task.id) in reached
+        ],
     }
 
 
@@ -283,9 +294,12 @@ def challenge_evidence(
         raise ValueError(f"duplicate evidence id {challenge.id!r}")
 
     out = deepcopy(state)
-    affected_claim_ids = {
-        c.id
-        for c in out.claims
+    # By position, not id: anonymous claims share the empty id, so
+    # an id set flagged every anonymous claim when one cited the
+    # challenged item.
+    affected_claim_indexes = {
+        index
+        for index, c in enumerate(out.claims)
         if evidence_id in c.evidence_ids and c.status in ("asserted", "contested")
     }
     recorded = deepcopy(challenge)
@@ -295,8 +309,8 @@ def challenge_evidence(
     # challenge orphaned and downstream support read as settled.
     recorded.challenges = evidence_id
     out.evidence.append(recorded)
-    for claim in out.claims:
-        if claim.id not in affected_claim_ids:
+    for index, claim in enumerate(out.claims):
+        if index not in affected_claim_indexes:
             continue
         if challenge.id not in claim.evidence_ids:
             claim.evidence_ids.append(challenge.id)
