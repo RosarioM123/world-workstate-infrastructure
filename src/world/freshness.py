@@ -55,8 +55,20 @@ def evidence_freshness(
             max_age_seconds, (int, float)
         ):
             raise TypeError("max_age_seconds must be a number or None")
-        if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
+        if (
+            isinstance(max_age_seconds, float)
+            and not math.isfinite(max_age_seconds)
+        ) or max_age_seconds < 0:
             raise ValueError("max_age_seconds must be finite and nonnegative")
+    seen_ids: set[str] = set()
+    for item in state.evidence:
+        if item.id:
+            if item.id in seen_ids:
+                raise ValueError(
+                    f"duplicate evidence id {item.id!r}: freshness by id "
+                    "would flip on list order"
+                )
+            seen_ids.add(item.id)
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("now must carry a UTC offset")
@@ -224,6 +236,19 @@ def reverification_triggers(
 
     challenged_map = _challenged_evidence(state)
     for assumption in state.assumptions:
+        if assumption.status == "stale":
+            triggers.append(
+                {
+                    "subject_kind": "assumption",
+                    "subject_id": assumption.id,
+                    "reason": "assumption marked stale",
+                    "evidence_ids": (
+                        [assumption.validated_by] if assumption.validated_by else []
+                    ),
+                    "decision_ids": [],
+                }
+            )
+            continue
         if assumption.status in ("invalidated",) or not assumption.validated_by:
             continue
         if assumption.validated_by in challenged_map:

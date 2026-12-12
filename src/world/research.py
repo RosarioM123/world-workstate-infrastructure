@@ -225,11 +225,22 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             f"decision {decision_id!r} is {match.status!r}, not proposed: "
             "only a proposed decision can be approved"
         )
+    # Transitive: an accepted grandchild through a superseded or
+    # proposed middle revision is still a second accepted revision
+    # in this chain.
+    descendants: set[str] = set()
+    frontier = [decision_id]
+    while frontier:
+        current = frontier.pop()
+        for d in out.decisions:
+            if d.supersedes == current and d.id and d.id not in descendants:
+                descendants.add(d.id)
+                frontier.append(d.id)
     accepted_successor = next(
         (
             d
             for d in out.decisions
-            if d.supersedes == decision_id and d.status == "accepted"
+            if d.id in descendants and d.status == "accepted"
         ),
         None,
     )
@@ -292,6 +303,9 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
         ],
         "invalidated_assumptions": [
             a.id for a in state.assumptions if a.status == "invalidated"
+        ],
+        "stale_assumptions": [
+            a.id for a in state.assumptions if a.status == "stale"
         ],
         "open_questions": list(state.open_questions),
         "blocked_tasks": [t.id for t in state.tasks if t.status == "blocked"],
