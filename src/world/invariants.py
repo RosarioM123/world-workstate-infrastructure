@@ -105,14 +105,48 @@ def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
             yield pfx, node
 
 
+def _walk_targets(doc: Any, pfx: _Path = ()) -> Iterator[tuple[_Path, Any]]:
+    """Leaves under ``doc``, plus empty containers as targets.
+
+    An empty dict/list has no leaves, so a plain leaf walk made
+    ``{"a": 1} -> {"a": {}}`` invisible to type_stable: the field
+    changed kind but produced no target. Empty containers yield
+    themselves so kind checks see them; numeric checks ignore
+    non-numbers as before.
+    """
+    stack: list[tuple[Any, _Path]] = [(doc, pfx)]
+    while stack:
+        node, path = stack.pop()
+        if isinstance(node, dict) and node:
+            for key in reversed(list(node.keys())):
+                stack.append((node[key], path + (key,)))
+        elif isinstance(node, list) and node:
+            for i in reversed(range(len(node))):
+                stack.append((node[i], path + (i,)))
+        else:
+            yield path, node
+
+
 def _targets(
     new: dict[str, Any], paths: tuple[str, ...]
 ) -> Iterator[tuple[_Path, Any]]:
     if not paths:
-        yield from _walk_leaves(new)
+        yield from _walk_targets(new)
     else:
         for pattern in paths:
-            yield from _resolve(new, pattern.split("."))
+            for path, value in _resolve(new, pattern.split(".")):
+                if isinstance(value, (dict, list)):
+                    # A pattern naming a container covers its
+                    # contents: no_negative("a") must see
+                    # {"a": {"b": -1}}, and type_stable("a") must
+                    # see the container itself (1 -> {} is a kind
+                    # change even though {} has no leaves). Yield
+                    # the container, then descend.
+                    yield path, value
+                    if value:
+                        yield from _walk_targets(value, path)
+                else:
+                    yield path, value
 
 
 def _lookup(doc: Any, path: _Path) -> Any:
@@ -196,17 +230,30 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
     ``strict=True`` it must strictly increase. Missing old values are
     treated as negative infinity (first write always passes); a field
     removed in the new state is ignored.
+
+    Bool is not numeric here, and a bool cannot bridge a decrease:
+    ``10 -> True -> 0`` used to pass both steps because each step
+    had a non-numeric side. A transition between a number and a
+    bool (either direction) rejects; bool to bool is not a numeric
+    field and passes.
     """
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
-            if not _is_number(new_value):
+            if not _is_number(new_value) and not isinstance(new_value, bool):
                 continue
             old_value = _lookup(old, path)
             if old_value is _MISSING:
                 continue  # first write always passes
-            if not _is_number(old_value):
+            if isinstance(new_value, bool) != isinstance(old_value, bool) and (
+                _is_number(new_value) or _is_number(old_value)
+            ):
+                raise InvariantViolation(
+                    f"monotonic: {_display(path)} went {old_value} -> "
+                    f"{new_value} (bool is not numeric)"
+                )
+            if not _is_number(new_value) or not _is_number(old_value):
                 continue  # was not numeric: nothing to compare
             ok = new_value > old_value if strict else new_value >= old_value
             if not ok:
