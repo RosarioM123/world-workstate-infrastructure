@@ -586,7 +586,9 @@ def test_projection_keeps_links_and_prunes_dangling():
         ],
         tasks=[Task("done task", id="t1", status="done", serves=["d2"])],
         verifications=[
-            VerificationResult("e3", "hash", "passed", id="v1"),
+            VerificationResult(
+                "e3", "hash", "passed", id="v1", subject_kind="evidence"
+            ),
             VerificationResult("c1", "linkage", "passed", id="v2"),
         ],
     )

@@ -1279,11 +1279,14 @@ def project_state(state: AgentState) -> AgentState:
     - decisions marked ``"accepted"`` or ``"proposed"`` are kept in
       full; ``"superseded"`` and ``"reversed"`` decisions are reduced
       to compact entries that keep ``id``, ``status``, the
-      ``supersedes`` link, and a one-line text (rationale and evidence
-      links are dropped from the compact entry);
+      ``supersedes`` link, the ``claim_ids`` link, and a one-line
+      text (rationale and direct evidence links are dropped from the
+      compact entry; claim evidence still passes through the claims);
     - assumptions marked ``"active"``, ``"validated"``, or ``"stale"``
       are kept in full; ``"invalidated"`` assumptions are compacted
-      the same way;
+      the same way, and their ``validated_by`` link is pruned to None
+      when the validating evidence is not kept, rather than pointing
+      at an item the projection dropped;
     - evidence is kept when an included full decision references it
       in ``evidence_ids``, when an included full assumption names it
       in ``validated_by``, when any claim cites it (claims pass
@@ -1293,8 +1296,12 @@ def project_state(state: AgentState) -> AgentState:
       reference-counted, so it is never silently dropped);
     - tasks marked ``"done"`` or ``"dropped"`` are compacted the
       same way (one-line title; ``id``, ``status``, ``owner``,
-      ``parent_id``, and ``depends_on`` are kept); all other tasks
-      are kept in full;
+      ``parent_id``, ``depends_on``, and ``serves`` are kept); all
+      other tasks are kept in full;
+    - verifications pass through except those whose subject is an
+      evidence item the projection dropped, and a kept evidence
+      item's ``challenges`` link is pruned when its target was
+      dropped: no projected link points at a dropped item;
     - ``objective``, ``open_questions``, and ``next_actions`` pass
       through unchanged.
 
@@ -1321,6 +1328,7 @@ def project_state(state: AgentState) -> AgentState:
                     id=d.id,
                     status=d.status,
                     supersedes=d.supersedes,
+                    claim_ids=list(d.claim_ids),
                 )
             )
     assumptions: list[Assumption] = []
@@ -1342,6 +1350,16 @@ def project_state(state: AgentState) -> AgentState:
     for c in state.claims:
         referenced.update(c.evidence_ids)
     evidence = [deepcopy(e) for e in state.evidence if not e.id or e.id in referenced]
+    kept_evidence_ids = {e.id for e in evidence if e.id}
+    for item in evidence:
+        if item.challenges is not None and item.challenges not in kept_evidence_ids:
+            item.challenges = None
+    for assumption in assumptions:
+        if (
+            assumption.validated_by is not None
+            and assumption.validated_by not in kept_evidence_ids
+        ):
+            assumption.validated_by = None
     tasks: list[Task] = []
     for t in state.tasks:
         if t.status in ("done", "dropped"):
@@ -1353,6 +1371,7 @@ def project_state(state: AgentState) -> AgentState:
                     owner=t.owner,
                     parent_id=t.parent_id,
                     depends_on=list(t.depends_on),
+                    serves=list(t.serves),
                 )
             )
         else:
@@ -1368,7 +1387,11 @@ def project_state(state: AgentState) -> AgentState:
         sources=[deepcopy(s) for s in state.sources],
         claims=[deepcopy(c) for c in state.claims],
         artifacts=[deepcopy(a) for a in state.artifacts],
-        verifications=[deepcopy(v) for v in state.verifications],
+        verifications=[
+            deepcopy(v)
+            for v in state.verifications
+            if v.subject_kind != "evidence" or v.subject_id in kept_evidence_ids
+        ],
     )
 
 
@@ -1379,10 +1402,11 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
     skipped: they never entered the timeline), extracts the decision
     with ``decision_id`` from each snapshot's handoff section, and
     emits one entry per snapshot where the decision's text, status,
-    rationale, supersession link, or evidence links changed. The first
-    entry is the decision's first appearance. Each entry carries
-    ``seq``, ``timestamp``, ``actor``, ``note``, ``status``, ``text``,
-    ``rationale``, ``supersedes``, and ``evidence_ids``: enough to
+    rationale, supersession link, evidence links, or claim links
+    changed. The first entry is the decision's first appearance.
+    Each entry carries ``seq``, ``timestamp``, ``actor``, ``note``,
+    ``status``, ``text``, ``rationale``, ``supersedes``,
+    ``evidence_ids``, and ``claim_ids``: enough to
     answer what the original decision was, what changed, who changed
     it (actor is self-asserted, as everywhere in WORLD), why, on what
     evidence, and which entry is authoritative now (the last one, in
@@ -1424,7 +1448,16 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             "text": str(match.get("text", "")),
             "rationale": str(match.get("rationale", "")),
             "supersedes": match.get("supersedes"),
-            "evidence_ids": [str(e) for e in match.get("evidence_ids", [])],
+            "evidence_ids": [
+                str(e)
+                for e in match.get("evidence_ids", [])
+                if isinstance(match.get("evidence_ids", []), list)
+            ],
+            "claim_ids": [
+                str(c)
+                for c in match.get("claim_ids", [])
+                if isinstance(match.get("claim_ids", []), list)
+            ],
         }
         key = (
             entry["status"],
@@ -1432,6 +1465,7 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             entry["rationale"],
             entry["supersedes"],
             tuple(entry["evidence_ids"]),
+            tuple(entry["claim_ids"]),
         )
         if key != last_key:
             entries.append(entry)
@@ -1463,9 +1497,17 @@ def packet_from_state(
     them would repeat that loss.
 
     The packet also carries the Prompt 9 sections verbatim:
-    ``claims`` and ``sources`` as their stored dicts, so a
-    successor sees confidence, verification status, stances, and
-    content hashes, not just conclusions.
+    ``claims``, ``sources``, and ``verifications`` as their stored
+    dicts, so a successor sees confidence, verification status,
+    stances, content hashes, and recorded check outcomes, not just
+    conclusions. Additive fields beyond the original eleven:
+    ``next_actions`` (the full list; ``next_action`` stays the
+    first), ``dropped_tasks`` (dropped work is a decision a
+    successor must not silently redo), ``serves`` on remaining
+    tasks, and fuller ``dependencies`` (task serves, decision
+    evidence and claim links, claim evidence and supersession,
+    assumption validation, evidence challenges and sources)
+    alongside the original task and decision-supersession maps.
 
     When ``transactions`` is passed (the shipped
     :func:`continuation_packet` passes the world's non-terminal
@@ -1498,6 +1540,16 @@ def packet_from_state(
     order, else None. The packet is a reading view, not a state to
     save back: it is built from the state, never written into it.
     """
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    if isinstance(state_version, bool) or not isinstance(state_version, int):
+        raise TypeError(
+            f"state_version must be an int, got {type(state_version).__name__}"
+        )
+    if not isinstance(world_name, str):
+        raise TypeError(f"world_name must be a string, got {type(world_name).__name__}")
+    if now is not None and not isinstance(now, datetime):
+        raise TypeError(f"now must be a datetime or None, got {type(now).__name__}")
     completed: list[dict[str, Any]] = [
         {"kind": "task", "id": t.id, "title": t.title, "owner": t.owner}
         for t in state.tasks
@@ -1521,9 +1573,23 @@ def packet_from_state(
             "owner": t.owner,
             "parent_id": t.parent_id,
             "depends_on": list(t.depends_on),
+            "serves": list(t.serves),
         }
         for t in state.tasks
         if t.status in ("proposed", "in_progress", "blocked")
+    ]
+    dropped_tasks = [
+        {
+            "id": t.id,
+            "title": t.title,
+            "status": t.status,
+            "owner": t.owner,
+            "parent_id": t.parent_id,
+            "depends_on": list(t.depends_on),
+            "serves": list(t.serves),
+        }
+        for t in state.tasks
+        if t.status == "dropped"
     ]
     seen_sources: dict[str, list[str]] = {}
     for e in state.evidence:
@@ -1546,6 +1612,38 @@ def packet_from_state(
             d.id: {"supersedes": d.supersedes}
             for d in state.decisions
             if d.id and d.supersedes is not None
+        },
+        "task_serves": {t.id: list(t.serves) for t in state.tasks if t.id and t.serves},
+        "decision_evidence": {
+            d.id: list(d.evidence_ids)
+            for d in state.decisions
+            if d.id and d.evidence_ids
+        },
+        "decision_claims": {
+            d.id: list(d.claim_ids) for d in state.decisions if d.id and d.claim_ids
+        },
+        "claim_evidence": {
+            c.id: list(c.evidence_ids) for c in state.claims if c.id and c.evidence_ids
+        },
+        "claim_supersession": {
+            c.id: c.supersedes
+            for c in state.claims
+            if c.id and c.supersedes is not None
+        },
+        "assumption_validation": {
+            a.id: a.validated_by
+            for a in state.assumptions
+            if a.id and a.validated_by is not None
+        },
+        "evidence_challenges": {
+            e.id: e.challenges
+            for e in state.evidence
+            if e.id and e.challenges is not None
+        },
+        "evidence_sources": {
+            e.id: e.source_id
+            for e in state.evidence
+            if e.id and e.source_id is not None
         },
     }
     known_errors: list[dict[str, Any]] = [
@@ -1585,11 +1683,14 @@ def packet_from_state(
         "evidence": [e.to_dict() for e in state.evidence],
         "claims": [c.to_dict() for c in state.claims],
         "sources": [s.to_dict() for s in state.sources],
+        "verifications": [v.to_dict() for v in state.verifications],
+        "dropped_tasks": dropped_tasks,
         "unresolved_questions": list(state.open_questions),
         "artifacts": artifacts,
         "dependencies": dependencies,
         "known_errors": known_errors,
         "next_action": next_action,
+        "next_actions": list(state.next_actions),
     }
     if transactions is not None:
         packet["transactions"] = [dict(t) for t in transactions]
@@ -1653,112 +1754,220 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     to the same text and any agent can read it. This is the bundle
     the Prompt 4 harness hands a successor agent; the JSON packet is
     the same content in structured form.
+
+    Sections added after the original format (claims, sources,
+    verifications, dropped tasks, stale evidence, re-verification
+    triggers, transactions, the full next-actions list) render when
+    present, and every lookup tolerates a packet written before a
+    section existed: an older packet renders what it carries
+    instead of raising ``KeyError``.
     """
+    if not isinstance(packet, dict):
+        raise TypeError(f"packet must be a dict, got {type(packet).__name__}")
+
+    def items(key: str) -> list[Any]:
+        value = packet.get(key) or []
+        return value if isinstance(value, list) else []
+
     lines = [
-        f"WORLD continuation packet ({packet['format']})",
-        f"World: {packet['world']} (state version {packet['state_version']})",
-        f"Objective: {packet['objective']}",
+        f"WORLD continuation packet ({packet.get('format', PACKET_FORMAT)})",
+        f"World: {packet.get('world', '')} "
+        f"(state version {packet.get('state_version', '?')})",
+        f"Objective: {packet.get('objective', '')}",
         "Completed work:",
     ]
-    if not packet["completed_work"]:
+    if not items("completed_work"):
         lines.append("  (none)")
-    for item in packet["completed_work"]:
-        if item["kind"] == "task":
+    for item in items("completed_work"):
+        if item.get("kind") == "task":
             lines.append(
-                f"  - [task {item['id']}, done, owner {item['owner']}] {item['title']}"
+                f"  - [task {item.get('id', '')}, done, "
+                f"owner {item.get('owner', '')}] {item.get('title', '')}"
             )
         else:
             lines.append(
-                f"  - [decision {item['id']}, accepted] {item['text']} "
-                f"-- why: {item['rationale']}"
+                f"  - [decision {item.get('id', '')}, accepted] "
+                f"{item.get('text', '')} -- why: {item.get('rationale', '')}"
             )
     lines.append("Remaining tasks:")
-    if not packet["remaining_tasks"]:
+    if not items("remaining_tasks"):
         lines.append("  (none)")
-    for t in packet["remaining_tasks"]:
-        deps = f" (depends on: {', '.join(t['depends_on'])})" if t["depends_on"] else ""
-        lines.append(
-            f"  - [{t['id']}, {t['status']}, owner {t['owner']}] {t['title']}{deps}"
+    for t in items("remaining_tasks"):
+        deps = (
+            f" (depends on: {', '.join(t['depends_on'])})"
+            if t.get("depends_on")
+            else ""
         )
-    lines.append("Decisions:")
-    if not packet["decisions"]:
-        lines.append("  (none)")
-    for d in packet["decisions"]:
-        ev = f" (evidence: {', '.join(d['evidence_ids'])})" if d["evidence_ids"] else ""
+        serves = f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
         lines.append(
-            f"  - [{d['id']}, {d['status']}] {d['text']} -- why: {d['rationale']}{ev}"
+            f"  - [{t.get('id', '')}, {t.get('status', '')}, "
+            f"owner {t.get('owner', '')}] {t.get('title', '')}{deps}{serves}"
+        )
+    if items("dropped_tasks"):
+        lines.append("Dropped tasks:")
+        for t in items("dropped_tasks"):
+            serves = (
+                f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
+            )
+            lines.append(
+                f"  - [{t.get('id', '')}, dropped, owner {t.get('owner', '')}] "
+                f"{t.get('title', '')}{serves}"
+            )
+    lines.append("Decisions:")
+    if not items("decisions"):
+        lines.append("  (none)")
+    for d in items("decisions"):
+        ev = (
+            f" (evidence: {', '.join(d['evidence_ids'])})"
+            if d.get("evidence_ids")
+            else ""
+        )
+        claims = (
+            f" (claims: {', '.join(d['claim_ids'])})" if d.get("claim_ids") else ""
+        )
+        lines.append(
+            f"  - [{d.get('id', '')}, {d.get('status', '')}] {d.get('text', '')} "
+            f"-- why: {d.get('rationale', '')}{ev}{claims}"
         )
     lines.append("Evidence:")
-    if not packet["evidence"]:
+    if not items("evidence"):
         lines.append("  (none)")
-    for e in packet["evidence"]:
-        stance = f" [{e['stance']}]" if e["stance"] != "supports" else ""
+    for e in items("evidence"):
+        stance = (
+            f" [{e['stance']}]" if e.get("stance", "supports") != "supports" else ""
+        )
+        challenges = (
+            f" (challenges: {e['challenges']})" if e.get("challenges") else ""
+        )
         lines.append(
-            f"  - [{e['id']}, {e['kind']}] {e['claim']} (source: {e['source']}){stance}"
+            f"  - [{e.get('id', '')}, {e.get('kind', '')}] {e.get('claim', '')} "
+            f"(source: {e.get('source', '')}){stance}{challenges}"
         )
     lines.append("Claims:")
-    if not packet["claims"]:
+    if not items("claims"):
         lines.append("  (none)")
-    for c in packet["claims"]:
-        ev = f" (evidence: {', '.join(c['evidence_ids'])})" if c["evidence_ids"] else ""
+    for c in items("claims"):
+        ev = (
+            f" (evidence: {', '.join(c['evidence_ids'])})"
+            if c.get("evidence_ids")
+            else ""
+        )
         lines.append(
-            f"  - [{c['id']}, {c['status']}, confidence {c['confidence']}, "
-            f"verification {c['verification']}] {c['text']}{ev}"
+            f"  - [{c.get('id', '')}, {c.get('status', '')}, "
+            f"confidence {c.get('confidence', '')}, "
+            f"verification {c.get('verification', '')}] {c.get('text', '')}{ev}"
         )
     lines.append("Sources:")
-    if not packet["sources"]:
+    if not items("sources"):
         lines.append("  (none)")
-    for s in packet["sources"]:
-        digest = f" (sha256: {s['content_hash'][:12]}...)" if s["content_hash"] else ""
-        lines.append(f"  - [{s['id']}, {s['kind']}] {s['reference']}{digest}")
+    for src in items("sources"):
+        digest = (
+            f" (sha256: {src['content_hash'][:12]}...)"
+            if src.get("content_hash")
+            else ""
+        )
+        lines.append(
+            f"  - [{src.get('id', '')}, {src.get('kind', '')}] "
+            f"{src.get('reference', '')}{digest}"
+        )
+    if items("verifications"):
+        lines.append("Verifications:")
+        for v in items("verifications"):
+            lines.append(
+                f"  - [{v.get('id', '')}, {v.get('outcome', '')}] "
+                f"{v.get('check', '')} on {v.get('subject_kind', '')} "
+                f"{v.get('subject_id', '')}"
+                + (f": {v['detail']}" if v.get("detail") else "")
+            )
     lines.append("Assumptions:")
-    if not packet["assumptions"]:
+    if not items("assumptions"):
         lines.append("  (none)")
-    for a in packet["assumptions"]:
+    for a in items("assumptions"):
         validated = (
             f" (validated by: {a['validated_by']})" if a.get("validated_by") else ""
         )
         lines.append(
-            f"  - [{a['id']}, confidence {a['confidence']}, {a['status']}] "
-            f"{a['text']}{validated}"
+            f"  - [{a.get('id', '')}, confidence {a.get('confidence', '')}, "
+            f"{a.get('status', '')}] {a.get('text', '')}{validated}"
         )
     lines.append("Unresolved questions:")
-    if not packet["unresolved_questions"]:
+    if not items("unresolved_questions"):
         lines.append("  (none)")
-    for q in packet["unresolved_questions"]:
+    for q in items("unresolved_questions"):
         lines.append(f"  - {q}")
     lines.append("Artifacts (references only; WORLD stores references, not the files):")
-    if not packet["artifacts"]:
+    if not items("artifacts"):
         lines.append("  (none)")
-    for a in packet["artifacts"]:
+    for a in items("artifacts"):
         if "reference" in a:
             lines.append(
-                f"  - {a['reference']} (evidence: {', '.join(a['evidence_ids'])})"
+                f"  - {a['reference']} "
+                f"(evidence: {', '.join(a.get('evidence_ids', []))})"
             )
-        else:
-            lines.append(f"  - [{a['id']}, {a['kind']}] {a['location']}")
-    lines.append("Dependencies:")
-    if not packet["dependencies"]["tasks"] and not packet["dependencies"]["decisions"]:
-        lines.append("  (none)")
-    for tid, link in packet["dependencies"]["tasks"].items():
-        if link["parent_id"] is not None:
-            lines.append(f"  - task {tid} is a subtask of {link['parent_id']}")
-        for dep in link["depends_on"]:
-            lines.append(f"  - task {tid} depends on {dep}")
-    for did, link in packet["dependencies"]["decisions"].items():
-        lines.append(f"  - decision {did} supersedes {link['supersedes']}")
-    lines.append("Known errors:")
-    if not packet["known_errors"]:
-        lines.append("  (none)")
-    for err in packet["known_errors"]:
-        if err["kind"] == "blocked_task":
-            lines.append(f"  - [blocked task {err['id']}] {err['title']}")
-        elif err["kind"] == "invalidated_assumption":
-            lines.append(f"  - [invalidated assumption {err['id']}] {err['text']}")
         else:
             lines.append(
-                f"  - [rejected proposal seq {err['seq']} by {err['actor']}] "
-                f"{err['note']}"
+                f"  - [{a.get('id', '')}, {a.get('kind', '')}] {a.get('location', '')}"
             )
-    lines.append(f"Next action: {packet['next_action'] or 'none recorded'}")
+    dependencies = packet.get("dependencies") or {}
+    if not isinstance(dependencies, dict):
+        dependencies = {}
+    dep_lines: list[str] = []
+    for tid, link in (dependencies.get("tasks") or {}).items():
+        if link.get("parent_id") is not None:
+            dep_lines.append(f"  - task {tid} is a subtask of {link['parent_id']}")
+        for dep in link.get("depends_on", []):
+            dep_lines.append(f"  - task {tid} depends on {dep}")
+    for tid, served in (dependencies.get("task_serves") or {}).items():
+        for target in served:
+            dep_lines.append(f"  - task {tid} serves {target}")
+    for did, link in (dependencies.get("decisions") or {}).items():
+        dep_lines.append(f"  - decision {did} supersedes {link.get('supersedes')}")
+    for did, claim_ids in (dependencies.get("decision_claims") or {}).items():
+        for cid in claim_ids:
+            dep_lines.append(f"  - decision {did} rests on claim {cid}")
+    for cid, predecessor in (dependencies.get("claim_supersession") or {}).items():
+        dep_lines.append(f"  - claim {cid} supersedes {predecessor}")
+    lines.append("Dependencies:")
+    lines.extend(dep_lines or ["  (none)"])
+    lines.append("Known errors:")
+    if not items("known_errors"):
+        lines.append("  (none)")
+    for err in items("known_errors"):
+        if err.get("kind") == "blocked_task":
+            lines.append(f"  - [blocked task {err.get('id', '')}] {err.get('title', '')}")
+        elif err.get("kind") == "invalidated_assumption":
+            lines.append(
+                f"  - [invalidated assumption {err.get('id', '')}] "
+                f"{err.get('text', '')}"
+            )
+        else:
+            lines.append(
+                f"  - [rejected proposal seq {err.get('seq', '?')} "
+                f"by {err.get('actor', '')}] {err.get('note', '')}"
+            )
+    if items("stale_evidence"):
+        lines.append("Stale evidence:")
+        for eid in items("stale_evidence"):
+            lines.append(f"  - {eid}")
+    if items("reverification_triggers"):
+        lines.append("Reverification triggers:")
+        for trigger in items("reverification_triggers"):
+            lines.append(
+                f"  - [{trigger.get('subject_kind', '')} "
+                f"{trigger.get('subject_id', '')}] {trigger.get('reason', '')}"
+            )
+    if "transactions" in packet:
+        lines.append("Transactions:")
+        if not items("transactions"):
+            lines.append("  (none)")
+        for tx in items("transactions"):
+            lines.append(
+                f"  - [{tx.get('tx_id', tx.get('id', ''))}, "
+                f"{tx.get('kind', '')}, {tx.get('status', '')}]"
+            )
+    if items("next_actions"):
+        lines.append("Next actions:")
+        for action in items("next_actions"):
+            lines.append(f"  - {action}")
+    lines.append(f"Next action: {packet.get('next_action') or 'none recorded'}")
     return "\n".join(lines) + "\n"
