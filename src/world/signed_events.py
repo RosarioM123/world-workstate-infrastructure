@@ -228,6 +228,10 @@ def sign_event(
 ) -> SignedEvent:
     if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
         raise ValueError("secret_key must be 32 bytes")
+    # Normalize before signing: SignedEvent lowercases prev_hash,
+    # so signing the raw uppercase form produced an event that
+    # could never verify.
+    prev_hash = _require_hash("prev_hash", prev_hash)
     message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
     public_key = ed25519.publickey(secret_key)
     signature = ed25519.signature(message, secret_key, public_key)
@@ -282,6 +286,22 @@ def verify_chain(
     from a trusted record to detect a cut tail.
     """
     failures: list[str] = []
+    # Pins come from a trusted record; a malformed pin must fail
+    # closed as a verification failure, never crash the verifier
+    # or pass through == coercion (True == 1, 1.0 == 1).
+    if expected_length is not None and (
+        isinstance(expected_length, bool)
+        or not isinstance(expected_length, int)
+        or expected_length < 0
+    ):
+        failures.append(f"expected_length pin is malformed: {expected_length!r}")
+        expected_length = None
+    if expected_tip is not None:
+        try:
+            expected_tip = _require_hash("expected_tip", expected_tip)
+        except (TypeError, ValueError):
+            failures.append(f"expected_tip pin is malformed: {expected_tip!r}")
+            expected_tip = None
     # Last key that verified per actor, tried first next time:
     # without it, every historical event pays a failed verification
     # against the current key before reaching its retired key.
@@ -317,7 +337,7 @@ def verify_chain(
             else:
                 last_good_key[event.actor_id] = verified_with
         expected_prev = event.event_hash
-    if expected_tip is not None and expected_prev != expected_tip.lower():
+    if expected_tip is not None and expected_prev != expected_tip:
         failures.append("chain tip does not match the expected tip (truncated?)")
     return ChainReport(ok=not failures, checked=len(events), failures=failures)
 
@@ -357,10 +377,14 @@ def make_rotation_certificate(
     _require_str("timestamp", timestamp)
     if not isinstance(old_secret_key, (bytes, bytearray)) or len(old_secret_key) != 32:
         raise ValueError("old_secret_key must be 32 bytes")
+    if not isinstance(new_public_key_hex, str):
+        raise TypeError("new_public_key_hex must be a string")
     new_key = bytes.fromhex(new_public_key_hex).hex()
     if len(bytes.fromhex(new_key)) != 32:
         raise ValueError("new_public_key_hex must encode 32 bytes")
     old_public = ed25519.publickey(bytes(old_secret_key))
+    if new_key == old_public.hex():
+        raise ValueError("new key is the old key; that is not a rotation")
     message = _rotation_bytes(actor_id, old_public.hex(), new_key, timestamp)
     signature = ed25519.signature(message, bytes(old_secret_key), old_public)
     return {
@@ -373,24 +397,54 @@ def make_rotation_certificate(
 
 
 def verify_rotation_certificate(
-    certificate: Any, expected_old_public_key_hex: str
+    certificate: Any,
+    expected_old_public_key_hex: str,
+    *,
+    expected_actor_id: str | None = None,
 ) -> bool:
-    """Check a rotation certificate against the expected old key."""
+    """Check a rotation certificate against the expected old key.
+
+    Field shapes are validated before the signature is trusted: a
+    correctly signed certificate naming actor 123 or a non-hex new
+    key used to verify True and crash or misattribute downstream.
+    Pass ``expected_actor_id`` to bind the certificate to the actor
+    it is presented for. This does not check registry state: a
+    certificate for a since-revoked actor still verifies as a
+    signature, and callers must check revocation separately.
+    """
     try:
         if not isinstance(certificate, dict):
+            return False
+        if set(certificate) != {
+            "actor_id",
+            "old_public_key_hex",
+            "new_public_key_hex",
+            "timestamp",
+            "signature_hex",
+        }:
+            return False
+        actor_id = _require_str("actor_id", certificate["actor_id"])
+        timestamp = _require_str("timestamp", certificate["timestamp"])
+        if expected_actor_id is not None and actor_id != expected_actor_id:
             return False
         old_key = bytes.fromhex(expected_old_public_key_hex)
         if len(old_key) != 32:
             return False
         if certificate["old_public_key_hex"] != old_key.hex():
             return False
-        message = _rotation_bytes(
-            certificate["actor_id"],
-            certificate["old_public_key_hex"],
-            certificate["new_public_key_hex"],
-            certificate["timestamp"],
-        )
-        signature = bytes.fromhex(certificate["signature_hex"])
+        new_key_raw = certificate["new_public_key_hex"]
+        if not isinstance(new_key_raw, str):
+            return False
+        new_key = bytes.fromhex(new_key_raw).hex()
+        if len(bytes.fromhex(new_key)) != 32 or new_key == old_key.hex():
+            return False
+        signature_raw = certificate["signature_hex"]
+        if not isinstance(signature_raw, str):
+            return False
+        signature = bytes.fromhex(signature_raw)
+        if len(signature) != 64:
+            return False
+        message = _rotation_bytes(actor_id, old_key.hex(), new_key, timestamp)
     except (KeyError, TypeError, ValueError):
         return False
     return ed25519.checkvalid(signature, message, old_key)
