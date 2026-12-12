@@ -28,6 +28,7 @@ from .impact import (
     dependency_graph,
     impact_of_claim,
     impact_of_evidence,
+    impact_of_source,
 )
 from .provenance import (
     classify_evidence,
@@ -82,6 +83,7 @@ __all__ = [
     "fieldcrypto",
     "impact_of_claim",
     "impact_of_evidence",
+    "impact_of_source",
     "load_state",
     "new_research_project",
     "packet_from_state",

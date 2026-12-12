@@ -36,6 +36,7 @@ __all__ = [
     "dependency_graph",
     "impact_of_claim",
     "impact_of_evidence",
+    "impact_of_source",
 ]
 
 
@@ -101,11 +102,62 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
     return dependents
 
 
-def _impact_from(state: AgentState, start_id: str) -> dict[str, list[Any]]:
+def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Dependency edges keyed by (section, id).
+
+    Ids are only unique within a section, so a bare-id graph merges
+    an evidence item and a claim that share an id into one node and
+    reports the claim's dependents as the evidence item's. Impact
+    queries walk this typed graph; ``dependency_graph`` stays the
+    bare-id adjacency view for display.
+    """
+    dependents: dict[tuple[str, str], list[tuple[str, str]]] = {}
+
+    def add(dependency: tuple[str, str | None], dependent: tuple[str, str]) -> None:
+        if dependency[1] and dependent[1]:
+            bucket = dependents.setdefault((dependency[0], dependency[1]), [])
+            if dependent not in bucket:
+                bucket.append(dependent)
+
+    for e in state.evidence:
+        add(("source", e.source_id), ("evidence", e.id))
+    for c in state.claims:
+        for eid in c.evidence_ids:
+            add(("evidence", eid), ("claim", c.id))
+        add(("claim", c.supersedes), ("claim", c.id))
+    for d in state.decisions:
+        for eid in d.evidence_ids:
+            add(("evidence", eid), ("decision", d.id))
+        for cid in d.claim_ids:
+            add(("claim", cid), ("decision", d.id))
+        add(("decision", d.supersedes), ("decision", d.id))
+    for a in state.assumptions:
+        add(("evidence", a.validated_by), ("assumption", a.id))
+    for task in state.tasks:
+        # serves names claims, decisions, and assumptions; the
+        # section is resolved by which section actually holds the id.
+        for served in task.serves:
+            for section, items in (
+                ("claim", state.claims),
+                ("decision", state.decisions),
+                ("assumption", state.assumptions),
+            ):
+                if any(item.id == served for item in items):
+                    add((section, served), ("task", task.id))
+                    break
+        for dep in task.depends_on:
+            add(("task", dep), ("task", task.id))
+        add(("task", task.parent_id), ("task", task.id))
+    return dependents
+
+
+def _impact_from(
+    state: AgentState, start: tuple[str, str]
+) -> dict[str, list[Any]]:
     """Transitive dependents of one entity, partitioned by section."""
-    graph = dependency_graph(state)
-    reached: set[str] = set()
-    stack = [start_id]
+    graph = _typed_graph(state)
+    reached: set[tuple[str, str]] = set()
+    stack = [start]
     while stack:
         current = stack.pop()
         for dependent in graph.get(current, []):
@@ -113,10 +165,13 @@ def _impact_from(state: AgentState, start_id: str) -> dict[str, list[Any]]:
                 reached.add(dependent)
                 stack.append(dependent)
     return {
-        "claims": [c for c in state.claims if c.id in reached],
-        "decisions": [d for d in state.decisions if d.id in reached],
-        "assumptions": [a for a in state.assumptions if a.id in reached],
-        "tasks": [t for t in state.tasks if t.id in reached],
+        "evidence": [e for e in state.evidence if ("evidence", e.id) in reached],
+        "claims": [c for c in state.claims if ("claim", c.id) in reached],
+        "decisions": [d for d in state.decisions if ("decision", d.id) in reached],
+        "assumptions": [
+            a for a in state.assumptions if ("assumption", a.id) in reached
+        ],
+        "tasks": [task for task in state.tasks if ("task", task.id) in reached],
     }
 
 
@@ -136,7 +191,7 @@ def impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[An
     _require_str(evidence_id, "evidence_id")
     if not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in this state")
-    return _impact_from(state, evidence_id)
+    return _impact_from(state, ("evidence", evidence_id))
 
 
 def impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]:
@@ -151,7 +206,22 @@ def impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]:
     _require_str(claim_id, "claim_id")
     if not any(c.id == claim_id for c in state.claims):
         raise KeyError(f"no claim with id {claim_id!r} in this state")
-    return _impact_from(state, claim_id)
+    return _impact_from(state, ("claim", claim_id))
+
+
+def impact_of_source(state: AgentState, source_id: str) -> dict[str, list[Any]]:
+    """Everything that rests on one source, transitively.
+
+    The blast radius of a source being retracted: the evidence
+    items drawn from it, then everything resting on those. Raises
+    KeyError for an unknown source id, so an empty report cannot
+    silently read as "nothing affected".
+    """
+    _require_state(state)
+    _require_str(source_id, "source_id")
+    if not any(s.id == source_id for s in state.sources):
+        raise KeyError(f"no source with id {source_id!r} in this state")
+    return _impact_from(state, ("source", source_id))
 
 
 def challenge_evidence(
@@ -165,7 +235,8 @@ def challenge_evidence(
     The original evidence item is preserved byte for byte: a
     challenge never edits or removes what was recorded. The
     ``challenge`` item (which must have stance ``"contradicts"``
-    and its own id) is appended to the evidence section and linked
+    and its own id) is appended to the evidence section with its
+    ``challenges`` field naming the disputed item, and linked
     into every claim that cited the challenged item, so the
     contradiction sits next to the support it disputes. Each such
     claim that is still live (``"asserted"`` or ``"contested"``)
@@ -208,7 +279,13 @@ def challenge_evidence(
 
     out = deepcopy(state)
     affected_claim_ids = {c.id for c in out.claims if evidence_id in c.evidence_ids}
-    out.evidence.append(deepcopy(challenge))
+    recorded = deepcopy(challenge)
+    # Record the target on the challenge itself: when no claim
+    # links the two items (a decision or assumption cites the
+    # challenged evidence directly), claim linkage alone left the
+    # challenge orphaned and downstream support read as settled.
+    recorded.challenges = evidence_id
+    out.evidence.append(recorded)
     for claim in out.claims:
         if claim.id not in affected_claim_ids:
             continue
