@@ -14,12 +14,17 @@ Classification per evidence item:
   be determined. Unknown is never reported as fresh.
 - ``fresh``: otherwise.
 
-A claim needs re-verification when every supporting evidence item is
-stale, or when its support's age is unknown. The trigger names the
-decisions resting on the claim, so the blast radius is visible
-before anyone acts on the stale basis. This is a structural check on
-timestamps the author declared; it does not verify the evidence was
-true when observed.
+A claim needs re-verification when it has no supporting evidence
+(only contradicting or context items, or none at all), when every
+supporting item is stale, or when its support's age is unknown.
+Stance matters: a fresh contradiction does not refresh stale
+support. Decisions citing stale evidence directly and assumptions
+validated by stale evidence trigger too; a claim-only scan used to
+miss both. Retracted and superseded claims are history and do not
+trigger. The trigger names the decisions resting on the claim, so
+the blast radius is visible before anyone acts on the stale basis.
+This is a structural check on timestamps the author declared; it
+does not verify the evidence was true when observed.
 """
 
 from __future__ import annotations
@@ -89,52 +94,99 @@ def reverification_triggers(
     now: datetime | None = None,
     max_age_seconds: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Claims whose supporting evidence is stale or of unknown age.
+    """Live claims, decisions, and assumptions on stale or absent support.
 
-    Each trigger carries the claim id, the reason, the evidence ids
-    involved, and the decisions resting on the claim.
+    Each trigger carries ``subject_kind`` and ``subject_id``, the
+    reason, and the evidence ids involved. Claim triggers also keep
+    ``claim_id`` and ``decision_ids`` (the decisions resting on the
+    claim). Only evidence with stance ``"supports"`` counts as
+    support.
     """
     freshness = {
         r["evidence_id"]: r["status"]
         for r in evidence_freshness(state, now=now, max_age_seconds=max_age_seconds)
     }
+    stance = {e.id: e.stance for e in state.evidence if e.id}
     triggers: list[dict[str, Any]] = []
-    for claim in state.claims:
-        supporting = [eid for eid in claim.evidence_ids if eid in freshness]
-        missing = [eid for eid in claim.evidence_ids if eid not in freshness]
+
+    def assess(cited: list[str]) -> tuple[str, list[str], list[str]] | None:
+        """(reason, supporting, missing) or None when support is fresh."""
+        missing = [eid for eid in cited if eid not in freshness]
+        supporting = [
+            eid
+            for eid in cited
+            if eid in freshness and stance.get(eid) == "supports"
+        ]
         if missing:
             # A citation to evidence that does not exist is the
-            # strongest re-verification signal there is; it used to
-            # be silently skipped because supporting was empty.
-            triggers.append(
-                {
-                    "claim_id": claim.id,
-                    "reason": "supporting evidence missing",
-                    "evidence_ids": supporting,
-                    "missing_evidence_ids": missing,
-                    "decision_ids": [
-                        d.id for d in state.decisions if claim.id in d.claim_ids
-                    ],
-                }
-            )
-            continue
+            # strongest re-verification signal there is.
+            return "supporting evidence missing", supporting, missing
         if not supporting:
-            continue
+            return "no supporting evidence", supporting, missing
         statuses = {freshness[eid] for eid in supporting}
         if statuses == {"stale"}:
-            reason = "all supporting evidence stale"
-        elif "fresh" not in statuses and "unknown" in statuses:
-            reason = "supporting evidence age unknown"
-        else:
+            return "all supporting evidence stale", supporting, missing
+        if "fresh" not in statuses and "unknown" in statuses:
+            return "supporting evidence age unknown", supporting, missing
+        return None
+
+    for claim in state.claims:
+        if claim.status in ("superseded", "retracted"):
             continue
-        triggers.append(
-            {
-                "claim_id": claim.id,
-                "reason": reason,
-                "evidence_ids": supporting,
-                "decision_ids": [
-                    d.id for d in state.decisions if claim.id in d.claim_ids
-                ],
-            }
-        )
+        verdict = assess(list(claim.evidence_ids))
+        if verdict is None:
+            continue
+        reason, supporting, missing = verdict
+        trigger: dict[str, Any] = {
+            "subject_kind": "claim",
+            "subject_id": claim.id,
+            "claim_id": claim.id,
+            "reason": reason,
+            "evidence_ids": supporting,
+            "decision_ids": [
+                d.id
+                for d in state.decisions
+                if claim.id in d.claim_ids
+                and d.status in ("proposed", "accepted")
+            ],
+        }
+        if missing:
+            trigger["missing_evidence_ids"] = missing
+        triggers.append(trigger)
+    for decision in state.decisions:
+        if decision.status not in ("proposed", "accepted"):
+            continue
+        if not decision.evidence_ids:
+            continue  # claim-mediated support triggers via the claim
+        verdict = assess(list(decision.evidence_ids))
+        if verdict is None:
+            continue
+        reason, supporting, missing = verdict
+        trigger = {
+            "subject_kind": "decision",
+            "subject_id": decision.id,
+            "reason": reason,
+            "evidence_ids": supporting,
+            "decision_ids": [decision.id],
+        }
+        if missing:
+            trigger["missing_evidence_ids"] = missing
+        triggers.append(trigger)
+    for assumption in state.assumptions:
+        if assumption.status in ("invalidated",) or not assumption.validated_by:
+            continue
+        verdict = assess([assumption.validated_by])
+        if verdict is None:
+            continue
+        reason, supporting, missing = verdict
+        trigger = {
+            "subject_kind": "assumption",
+            "subject_id": assumption.id,
+            "reason": reason,
+            "evidence_ids": supporting,
+            "decision_ids": [],
+        }
+        if missing:
+            trigger["missing_evidence_ids"] = missing
+        triggers.append(trigger)
     return triggers
