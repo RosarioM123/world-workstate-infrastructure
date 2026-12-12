@@ -61,6 +61,41 @@ ARMS: tuple[str, ...] = (
 )
 
 
+class _FrozenDict(dict):
+    """Dict that refuses mutation; equality and JSON behave as dict."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("ground_truth is immutable")
+
+    __setitem__ = _refuse  # type: ignore[assignment]
+    __delitem__ = _refuse  # type: ignore[assignment]
+    clear = _refuse  # type: ignore[assignment]
+    pop = _refuse  # type: ignore[assignment]
+    popitem = _refuse  # type: ignore[assignment]
+    setdefault = _refuse  # type: ignore[assignment]
+    update = _refuse  # type: ignore[assignment]
+
+
+class _FrozenList(list):
+    """List that refuses mutation; equality and JSON behave as list."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("ground_truth is immutable")
+
+    __setitem__ = _refuse  # type: ignore[assignment]
+    __delitem__ = _refuse  # type: ignore[assignment]
+    __iadd__ = _refuse  # type: ignore[assignment]
+    __imul__ = _refuse  # type: ignore[assignment]
+    append = _refuse  # type: ignore[assignment]
+    clear = _refuse  # type: ignore[assignment]
+    extend = _refuse  # type: ignore[assignment]
+    insert = _refuse  # type: ignore[assignment]
+    pop = _refuse  # type: ignore[assignment]
+    remove = _refuse  # type: ignore[assignment]
+    reverse = _refuse  # type: ignore[assignment]
+    sort = _refuse  # type: ignore[assignment]
+
+
 @dataclass(frozen=True)
 class BenchTask:
     task_id: str
@@ -96,16 +131,30 @@ class BenchTask:
                 isinstance(item, str) for item in value
             ):
                 raise TypeError("ground_truth values must be lists of id strings")
-            copied[key] = list(value)
-        object.__setattr__(self, "ground_truth", copied)
+            copied[key] = _FrozenList(value)
+        object.__setattr__(self, "ground_truth", _FrozenDict(copied))
         if not isinstance(self.failure_injection, str):
             raise TypeError("failure_injection must be a string")
 
 
 def validate_dataset(tasks: list[BenchTask]) -> list[str]:
+    """Problems with a dataset, as strings; never crashes on shape.
+
+    Non-BenchTask entries and duplicate ground-truth ids are
+    reported as problems: duplicate truth ids used to inflate
+    simulated scores, and a dict entry used to raise
+    AttributeError instead of naming the problem.
+    """
+    if not isinstance(tasks, (list, tuple)):
+        raise TypeError("tasks must be a list of BenchTask")
     problems: list[str] = []
     seen: set[str] = set()
-    for task in tasks:
+    for index, task in enumerate(tasks):
+        if not isinstance(task, BenchTask):
+            problems.append(
+                f"entry {index} is not a BenchTask: {type(task).__name__}"
+            )
+            continue
         if task.task_id in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
         seen.add(task.task_id)
@@ -115,6 +164,13 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
             problems.append(f"{task.task_id}: prompt must not be empty")
         if not task.domain.strip():
             problems.append(f"{task.task_id}: domain must not be empty")
+        for key, ids in task.ground_truth.items():
+            duplicates = sorted({item for item in ids if ids.count(item) > 1})
+            for item in duplicates:
+                problems.append(
+                    f"{task.task_id}: duplicate ground-truth id {item!r} "
+                    f"under {key!r}"
+                )
     covered = {task.bench for task in tasks if isinstance(task, BenchTask)}
     for bench in Bench:
         if bench not in covered:
@@ -134,6 +190,10 @@ def _precision_recall_f1(expected: set[str], actual: set[str]) -> dict[str, Any]
     expected = _require_id_set("expected", expected)
     actual = _require_id_set("actual", actual)
     hits = len(expected & actual)
+    if not expected and not actual:
+        # Empty versus empty is a perfect score, matching
+        # score_drift similarity 1.0 for two empty snapshots.
+        return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "hits": 0}
     precision = hits / len(actual) if actual else 0.0
     recall = hits / len(expected) if expected else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
@@ -331,7 +391,7 @@ _TRUTH_KEYS = {
 
 
 def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
-    truth = sorted(task.ground_truth.get(_TRUTH_KEYS[task.bench], []))
+    truth = sorted(set(task.ground_truth.get(_TRUTH_KEYS[task.bench], [])))
     drop_every, hallucinate = _SIMULATED_BEHAVIOR[arm]
     kept = {
         item for index, item in enumerate(truth, start=1) if index % drop_every != 0
@@ -372,6 +432,18 @@ def run_simulated(
         raise ValueError("tasks must not be empty")
     if not arms:
         raise ValueError("arms must not be empty")
+    if len(set(arms)) != len(arms):
+        raise ValueError("arms must not contain duplicates")
+    # Validate the dataset (bench coverage excluded: a partial
+    # dataset is a legitimate instrument check). Duplicate task
+    # ids used to collapse in per_task while tasks counted both.
+    problems = [
+        problem
+        for problem in validate_dataset(tasks)
+        if not problem.startswith("no tasks for bench")
+    ]
+    if problems:
+        raise ValueError(f"invalid dataset: {problems}")
     unknown = [arm for arm in arms if arm not in ARMS]
     if unknown:
         raise ValueError(f"unknown arms {unknown}; known arms are {list(ARMS)}")
