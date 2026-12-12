@@ -28,11 +28,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from . import ed25519
-from .actors import ActorRegistry
+from .actors import REGISTRY_KEY, ActorRegistry, PermissionDenied
 
 __all__ = [
     "GENESIS_PREV_HASH",
@@ -113,6 +114,49 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
     )
 
 
+class _FrozenDict(dict):
+    """Dict that refuses mutation; equality and JSON behave as dict."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("signed event payload is immutable")
+
+    __setitem__ = _refuse  # type: ignore[assignment]
+    __delitem__ = _refuse  # type: ignore[assignment]
+    clear = _refuse  # type: ignore[assignment]
+    pop = _refuse  # type: ignore[assignment]
+    popitem = _refuse  # type: ignore[assignment]
+    setdefault = _refuse  # type: ignore[assignment]
+    update = _refuse  # type: ignore[assignment]
+
+
+class _FrozenList(list):
+    """List that refuses mutation; equality and JSON behave as list."""
+
+    def _refuse(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("signed event payload is immutable")
+
+    __setitem__ = _refuse  # type: ignore[assignment]
+    __delitem__ = _refuse  # type: ignore[assignment]
+    __iadd__ = _refuse  # type: ignore[assignment]
+    __imul__ = _refuse  # type: ignore[assignment]
+    append = _refuse  # type: ignore[assignment]
+    clear = _refuse  # type: ignore[assignment]
+    extend = _refuse  # type: ignore[assignment]
+    insert = _refuse  # type: ignore[assignment]
+    pop = _refuse  # type: ignore[assignment]
+    remove = _refuse  # type: ignore[assignment]
+    reverse = _refuse  # type: ignore[assignment]
+    sort = _refuse  # type: ignore[assignment]
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, dict):
+        return _FrozenDict({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return _FrozenList(_freeze(item) for item in value)
+    return value
+
+
 def _canonical_bytes(
     actor_id: str,
     event_type: str,
@@ -151,7 +195,7 @@ class SignedEvent:
         object.__setattr__(
             self, "event_type", _require_str("event_type", self.event_type)
         )
-        object.__setattr__(self, "payload", _validate_payload(self.payload))
+        object.__setattr__(self, "payload", _freeze(_validate_payload(self.payload)))
         object.__setattr__(
             self, "prev_hash", _require_hash("prev_hash", self.prev_hash)
         )
@@ -232,6 +276,7 @@ def sign_event(
     # so signing the raw uppercase form produced an event that
     # could never verify.
     prev_hash = _require_hash("prev_hash", prev_hash)
+    payload = _validate_payload(payload)
     message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
     public_key = ed25519.publickey(secret_key)
     signature = ed25519.signature(message, secret_key, public_key)
@@ -270,7 +315,7 @@ class ChainReport:
 
 
 def verify_chain(
-    events: list[SignedEvent],
+    events: Iterable[SignedEvent],
     registry: ActorRegistry,
     *,
     expected_tip: str | None = None,
@@ -285,6 +330,7 @@ def verify_chain(
     genesis hash for an empty chain) and/or ``expected_length``
     from a trusted record to detect a cut tail.
     """
+    events = list(events)
     failures: list[str] = []
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
@@ -306,6 +352,11 @@ def verify_chain(
     # without it, every historical event pays a failed verification
     # against the current key before reaching its retired key.
     last_good_key: dict[str, str] = {}
+    # Rotation point: once an event verifies under the actor's
+    # current key, a later event under a retired key is a failure.
+    # Retired-key events before any current-key event are history
+    # and still verify.
+    seen_current_key: set[str] = set()
     if expected_length is not None and len(events) != expected_length:
         failures.append(
             f"chain length {len(events)} does not match expected {expected_length}"
@@ -336,6 +387,13 @@ def verify_chain(
                 failures.append(f"{label}: signature does not verify")
             else:
                 last_good_key[event.actor_id] = verified_with
+                if verified_with == actor.public_key_hex:
+                    seen_current_key.add(event.actor_id)
+                elif event.actor_id in seen_current_key:
+                    failures.append(
+                        f"{label}: retired key used after the current "
+                        "key; rotation point already passed"
+                    )
         expected_prev = event.event_hash
     if expected_tip is not None and expected_prev != expected_tip:
         failures.append("chain tip does not match the expected tip (truncated?)")
@@ -475,6 +533,16 @@ def append_event(
     The previous hash is read from the current log tip inside the
     same optimistic-concurrency write, so concurrent appends retry
     against the new tip instead of forking the chain silently.
+
+    When a registry is persisted in the same document, the event
+    is validated against it before anything is written: the actor
+    must be registered, not revoked, and the secret key must match
+    the actor's CURRENT public key. Appending an event that can
+    never verify would permanently break the chain, so it is
+    refused instead. With no persisted registry the legacy
+    behavior is kept (append unchecked) because existing callers
+    persist events before any registry exists; such events verify
+    only once a registry naming the actor is saved.
     """
     from .core import ConflictError
 
@@ -484,6 +552,28 @@ def append_event(
         raw = doc.get(EVENTS_KEY, [])
         if not isinstance(raw, list):
             raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
+        raw_registry = doc.get(REGISTRY_KEY)
+        if raw_registry is not None:
+            registry = ActorRegistry.from_dict(raw_registry)
+            actor_record = registry.get(actor_id)
+            if actor_record is None:
+                raise PermissionDenied(
+                    f"actor {actor_id!r} is not registered; event refused"
+                )
+            if actor_record.revoked:
+                raise PermissionDenied(
+                    f"actor {actor_id!r} is revoked; event refused"
+                )
+            if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
+                raise ValueError("secret_key must be 32 bytes")
+            if actor_record.public_key_hex is None or (
+                ed25519.publickey(bytes(secret_key)).hex()
+                != actor_record.public_key_hex
+            ):
+                raise ValueError(
+                    f"secret key does not match the current public key "
+                    f"of actor {actor_id!r}; event refused"
+                )
         prev_hash = (
             SignedEvent.from_dict(raw[-1]).event_hash if raw else GENESIS_PREV_HASH
         )
