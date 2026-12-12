@@ -172,9 +172,14 @@ def reconstruct_provenance(
     ``evidence``, ``tasks``, ``sources``, ``claims``,
     ``artifacts``, ``verifications``). Each entity id maps to a
     record with ``introduced_seq``, ``introduced_by`` (actor string),
-    ``introduced_at`` (timestamp), ``introduced_note``, and
-    ``changed_seqs``: the later committed versions where the
-    entity's content differed from the previous snapshot. Entities
+    ``introduced_at`` (timestamp), ``introduced_note``,
+    ``changed_seqs`` (the later committed versions where the
+    entity's content differed from its last recorded content),
+    ``removed_seqs`` and ``reintroduced_seqs`` (removal and
+    reappearance are recorded, never silent: an identical re-add
+    after removal is a reintroduction, not a no-op), and
+    ``present`` (whether the entity is in the latest snapshot
+    considered). Entities
     without an id cannot be tracked across snapshots and are absent.
     A ``scalars`` mapping carries the same record shape for the
     non-entity sections (``objective``, ``open_questions``,
@@ -197,6 +202,7 @@ def reconstruct_provenance(
     provenance: dict[str, Any] = {name: {} for name in sections}
     provenance["scalars"] = {}
     previous: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in sections}
+    last_content: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in sections}
     previous_scalars: dict[str, Any] = {}
     for seq, row, state in _snapshots(w, version=version):
         current = _entities_by_section(state)
@@ -210,9 +216,22 @@ def reconstruct_provenance(
                         "introduced_at": row["timestamp"],
                         "introduced_note": row["note"],
                         "changed_seqs": [],
+                        "removed_seqs": [],
+                        "reintroduced_seqs": [],
+                        "present": True,
                     }
-                elif previous[section].get(entity_id) != content:
-                    record["changed_seqs"].append(seq)
+                else:
+                    if entity_id not in previous[section]:
+                        record["reintroduced_seqs"].append(seq)
+                    if last_content[section].get(entity_id) != content:
+                        record["changed_seqs"].append(seq)
+                    record["present"] = True
+                last_content[section][entity_id] = content
+            for entity_id in previous[section]:
+                if entity_id not in entities:
+                    record = provenance[section][entity_id]
+                    record["removed_seqs"].append(seq)
+                    record["present"] = False
         previous = current
         scalars = {
             "objective": state.objective,
@@ -228,6 +247,9 @@ def reconstruct_provenance(
                     "introduced_at": row["timestamp"],
                     "introduced_note": row["note"],
                     "changed_seqs": [],
+                    "removed_seqs": [],
+                    "reintroduced_seqs": [],
+                    "present": True,
                 }
             elif previous_scalars.get(name) != value:
                 record["changed_seqs"].append(seq)
@@ -270,6 +292,13 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
     by_id = {e.id: e for e in state.evidence if e.id}
     challenged: dict[str, tuple[str, str]] = {}
     for claim in state.claims:
+        # Dead claims are history: co-citation on a retracted,
+        # superseded, or refuted claim does not challenge evidence
+        # a live conclusion rests on.
+        if claim.status not in ("asserted", "contested") or (
+            claim.verification == "refuted"
+        ):
+            continue
         contradictors = [
             eid
             for eid in claim.evidence_ids
@@ -285,7 +314,13 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
         # Explicit target recorded by challenge_evidence: reaches
         # decisions and assumptions citing the item directly, with
         # no claim linking the pair. Claim id slot names the route.
-        if item.challenges and item.id and item.challenges in by_id:
+        if (
+            item.challenges
+            and item.id
+            and item.challenges != item.id
+            and item.stance == "contradicts"
+            and item.challenges in by_id
+        ):
             challenged.setdefault(item.challenges, (item.id, "direct challenge"))
     return challenged
 
@@ -562,17 +597,27 @@ def evidence_for_assumption(
                 "kind": found.kind,
                 "classification": classify_evidence(found),
             }
+        # Date the current link, not the first time it ever held:
+        # if validation moved to another item and back, the link
+        # in force began at the latest contiguous run of snapshots
+        # carrying it.
+        run_start: tuple[int, dict[str, Any]] | None = None
         for seq, row, snap in _snapshots(w, version=version):
             match = next((a for a in snap.assumptions if a.id == assumption_id), None)
             if match is not None and match.validated_by == assumption.validated_by:
-                validated_at = {
-                    "introduced_seq": seq,
-                    "introduced_by": row["actor"],
-                    "introduced_at": row["timestamp"],
-                    "introduced_note": row["note"],
-                    "changed_seqs": [],
-                }
-                break
+                if run_start is None:
+                    run_start = (seq, row)
+            else:
+                run_start = None
+        if run_start is not None:
+            seq, row = run_start
+            validated_at = {
+                "introduced_seq": seq,
+                "introduced_by": row["actor"],
+                "introduced_at": row["timestamp"],
+                "introduced_note": row["note"],
+                "changed_seqs": [],
+            }
     return {
         "assumption": assumption.to_dict(),
         "evidence": evidence,
@@ -585,16 +630,24 @@ def decisions_for_evidence(
 ) -> list[dict[str, Any]]:
     """Which decisions rest on this evidence item, at ``version``.
 
-    Direct citations plus claim-mediated ones: a decision resting
-    on a claim that cites the item depends on it just as surely,
-    and the direct-only index used to report that nothing did.
+    Direct citations plus claim-mediated ones through live claims:
+    a decision resting on a live claim that cites the item depends
+    on it just as surely, and the direct-only index used to report
+    that nothing did. A dead (retracted, superseded, or refuted)
+    claim is history and carries no route.
     Decisions are returned in listed order, each once.
     """
     _require_str_arg(evidence_id, "evidence_id")
     _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
-    claim_ids = {c.id for c in state.claims if evidence_id in c.evidence_ids}
+    claim_ids = {
+        c.id
+        for c in state.claims
+        if evidence_id in c.evidence_ids
+        and c.status in ("asserted", "contested")
+        and c.verification != "refuted"
+    }
     return [
         d.to_dict()
         for d in state.decisions
@@ -617,7 +670,13 @@ def decisions_for_source(
     w = _coerce_world(world)
     state = load_state(w, version=version)
     linked = {e.id for e in state.evidence if e.id and e.source == source}
-    claim_ids = {c.id for c in state.claims if linked & set(c.evidence_ids)}
+    claim_ids = {
+        c.id
+        for c in state.claims
+        if linked & set(c.evidence_ids)
+        and c.status in ("asserted", "contested")
+        and c.verification != "refuted"
+    }
     return [
         d.to_dict()
         for d in state.decisions
