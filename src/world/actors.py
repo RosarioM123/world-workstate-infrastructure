@@ -328,8 +328,35 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
 
     Returns the new WORLD version. The write is judged and
     hash-chained like any other, so registry history is auditable.
+
+    Replacement is gated: the first save into an absent or empty
+    registry is bootstrap and any actor may perform it. Once a
+    non-empty registry exists, only an actor holding ADMIN in the
+    EXISTING registry may replace it, and the replacement must
+    preserve every revoked actor id as revoked, so revocation
+    cannot be erased by overwriting the registry. A stored
+    registry with no admin is therefore frozen until repaired
+    out of band; that fail-closed state is deliberate.
     """
+    if not isinstance(registry, ActorRegistry):
+        raise TypeError("registry must be an ActorRegistry")
+    if not isinstance(actor, str) or not actor:
+        raise TypeError("actor must be a nonempty string")
     doc, version = world.read()
+    raw_existing = doc.get(REGISTRY_KEY)
+    if raw_existing is not None:
+        existing = ActorRegistry.from_dict(raw_existing)
+        if existing.actor_ids():
+            existing.require(actor, Permission.ADMIN)
+            for existing_id in existing.actor_ids():
+                existing_actor = existing.get(existing_id)
+                if existing_actor is not None and existing_actor.revoked:
+                    replacement = registry.get(existing_id)
+                    if replacement is None or not replacement.revoked:
+                        raise PermissionDenied(
+                            f"replacement registry would erase revocation "
+                            f"of actor {existing_id!r}; revocation is terminal"
+                        )
     new_doc = dict(doc)
     new_doc[REGISTRY_KEY] = registry.to_dict()
     return world.update(
