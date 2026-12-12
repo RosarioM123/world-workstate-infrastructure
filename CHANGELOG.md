@@ -6,6 +6,28 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Adversarial hardening across the Day 30 modules (2026-12-11,
+  Mission Day 30, 19:00 ramp session, suite 1206 to 1270):
+  receipt-bearing transactions can no longer be re-authorized,
+  re-executed, or aborted through `needs_review`; `authorize`
+  gates the caller, not only the approver string, and every
+  transition plus saga create/compensate accepts `registry=`;
+  `reconcile_all` isolates malformed stored records instead of
+  crashing; saga compensation requires a failed step, retries
+  under fresh ids, and reports `compensated`; receipt conflicts
+  are type-strict (1, True, 1.0 distinct). Freshness triggers are
+  stance-aware and cover decisions and assumptions; challenges
+  record their target so decision/assumption-cited evidence is
+  flagged without a claim; dead claims no longer count as
+  support; projection keeps claim evidence; impact walks a
+  section-typed graph and gains `impact_of_source`; stored
+  records reject unknown keys. One key cannot bind to two
+  actors; rotation certificates validate fields and bind to an
+  expected actor; chain pins fail closed; checkpoint re-put
+  updates in place; benchmark fingerprint covers full task
+  content. Measured costs in `experiments/perf/RESULTS.md`.
+
 ### Added
 - Key rotation, chain tip pinning, simulated benchmark runner,
   and adversarial hardening (2026-12-11, Mission Day 30, 16:00
