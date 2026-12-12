@@ -86,11 +86,18 @@ Two sentences that govern every field above:
 ## Invalidation and propagation (Priority 2)
 
 `world.impact.dependency_graph` exposes the dependency structure
-the state records. `impact_of_evidence` and `impact_of_claim`
-compute the transitive blast radius in state order: claims,
+the state records. `impact_of_evidence`, `impact_of_claim`, and
+`impact_of_source` compute the transitive blast radius in state
+order over a section-typed graph, so an evidence item and a claim
+sharing an id do not merge into one node: evidence, claims,
 decisions (directly, through claims, and through supersession),
 assumptions, and tasks (through `serves`, `depends_on`, and
-parent links).
+parent links). Freshness triggers are stance-aware (a fresh
+contradiction does not refresh stale support) and cover live
+claims, decisions citing evidence directly, and assumptions
+validated by it. Retracted, superseded, or refuted claims do not
+count as decision support, and stored records reject unknown
+keys instead of silently dropping links to typos.
 
 `challenge_evidence(state, evidence_id, challenge=...)` records
 a contradiction:
@@ -98,8 +105,11 @@ a contradiction:
 1. The original evidence item is preserved byte for byte.
    Challenges never edit or delete what was recorded.
 2. The challenge item (stance `contradicts`, its own id) is
-   appended and linked into every claim that cited the
-   challenged item.
+   appended with its `challenges` field naming the disputed
+   item, and linked into every claim that cited it. The explicit
+   target means a decision or assumption citing the challenged
+   evidence directly is flagged even when no claim links the
+   pair.
 3. Each affected live claim is flagged: status `contested`,
    verification `disputed` (a recorded `refuted` is kept).
 4. Decisions are not status-changed by the challenge; decision

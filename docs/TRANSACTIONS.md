@@ -62,7 +62,26 @@ may repeat it.
   transaction to needs_review.
 - Authorization is a recorded policy check (approval separation when
   the payload declares `requires_approval`), not actor
-  authentication. Actor strings are self-asserted.
+  authentication. Actor strings are self-asserted unless a
+  `registry=` RBAC gate is passed; every transition accepts one,
+  and `authorize` gates the caller as well as any distinct
+  approver, so naming a registered approver does not authorize an
+  unregistered caller.
+- A transaction carrying a receipt cannot be re-authorized,
+  re-executed, or aborted, including through `needs_review`: the
+  external action happened, and the record must not pretend
+  otherwise. Resolution is verify/commit or compensation.
+- Saga compensation requires a failed step; compensating a
+  completed or active saga is refused. An aborted compensation
+  replans under a fresh id instead of blocking forever, and
+  `saga_status` reports `compensated` once every completed
+  compensatable step has a committed compensation.
+- One malformed stored transaction record does not stop
+  `reconcile_all`: it is reported `unknown` under its mapping key
+  and left untouched. Bad or future `executing_since` timestamps
+  read as unknown age in `stale_executing`, never as fresh.
+- Receipt identity is the canonical JSON body, so `1`, `True`,
+  and `1.0` are three different receipts, not one.
 - Each transition rewrites the whole document, so reconciliation of
   n executing transactions in a world with many records is O(n^2) in
   record count (measured in `experiments/perf/RESULTS.md`). A

@@ -118,3 +118,21 @@ be a bool, roles a list of role names, unknown keys fail.
 imperfect agent over the seed tasks for each arm and returns a
 report labeled simulated with a config fingerprint. No model
 runs; it checks the instrument end to end only.
+
+## Hardening (Day 30, 19:00)
+
+One public key identifies one actor: `register` and `rotate_key`
+reject a key (current or retired) already bound to another actor,
+since a shared key makes attribution ambiguous and revocation
+meaningless. Rotation certificates validate field shapes before
+the signature is trusted, reject same-key rotation and unknown
+fields, and accept `expected_actor_id` binding; registry
+revocation remains a separate check the caller must make.
+`verify_chain` pins fail closed: a malformed `expected_tip` or
+`expected_length` is a verification failure, never a crash or a
+`==` coercion pass. `sign_event` normalizes `prev_hash` case
+before signing. A LangGraph checkpoint re-put updates in place:
+identical content writes no ledger version, and lineage and
+latest do not move. The simulated benchmark fingerprint covers
+full task content, so datasets sharing task ids but differing in
+ground truth or failure injection are not comparable by accident.

@@ -109,3 +109,18 @@ Retired-key history initially doubled verification: every
 historical event failed against the current key before reaching
 its retired key. verify_chain now tries the last key that
 verified for that actor first, restoring near-baseline cost.
+
+## Hardening paths (2026-12-11, Day 30 19:00)
+
+Medians on the mission VM, Python 3.12.3, inline timing script
+(not committed; operations are small). Local yardstick only.
+
+| operation | cost |
+|-----------|------|
+| register 100 keyed actors (uniqueness check) | 1.6 ms total |
+| reverification_triggers, 100 claims/decisions | 0.90 ms |
+| impact_of_evidence, 100-claim state | 0.15 ms |
+
+Key uniqueness is a linear scan over registered actors per
+registration, so bulk registration is O(n^2) in actor count;
+fine at registry scale, recorded rather than hidden.
