@@ -41,6 +41,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections import deque
@@ -126,6 +127,59 @@ async def _read_body(
     return body
 
 
+_STRICT_INT_RE = re.compile(r"-?(0|[1-9][0-9]*)")
+
+
+def _strict_int_param(value: str | None, name: str) -> int | None | JSONResponse:
+    """Parse an integer query/path param strictly, or a 422 response.
+
+    FastAPI/pydantic int parsing accepts "1_0", "1.0" spellings and
+    surrounding whitespace, so a malformed version silently read a
+    different row than the client named. Only canonical decimal
+    (optional minus, no leading zeros except zero itself) passes.
+    """
+    if value is None:
+        return None
+    if _STRICT_INT_RE.fullmatch(value) is None:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "bad_request",
+                "detail": f"query.{name}: input should be a valid integer",
+            },
+        )
+    digits = value.lstrip("-")
+    if len(digits) > 19:
+        # Beyond SQLite range either way; avoid int conversion
+        # limits on absurd digit counts.
+        return -(10**19) if value.startswith("-") else 10**19
+    return int(value)
+
+
+def _unknown_query(request: Request, allowed: set[str]) -> JSONResponse | None:
+    """400 for unknown or duplicated query params.
+
+    A typo like ?versoin=1 used to be ignored and return the latest
+    state, dropping the guard the client thought it had set.
+    """
+    seen: set[str] = set()
+    for key in request.query_params:
+        if key in seen:
+            return _bad_request(f"duplicate query parameter {key!r}")
+        seen.add(key)
+        if key not in allowed:
+            return _bad_request(f"unknown query parameter {key!r}")
+    return None
+
+
+def _unknown_body(body: dict[str, Any], allowed: set[str]) -> JSONResponse | None:
+    """400 for unknown body keys, same typo-guard reasoning as query."""
+    unknown = sorted(set(body) - allowed)
+    if unknown:
+        return _bad_request(f"unknown body field {unknown[0]!r}")
+    return None
+
+
 def _is_str_or_null(value: Any) -> bool:
     return value is None or isinstance(value, str)
 
@@ -176,6 +230,14 @@ def create_app(
             "api_key must not be empty: an empty key disables "
             "authentication; pass None for no key"
         )
+    for param, flag in (
+        ("trust_forwarded_for", trust_forwarded_for),
+        ("allow_unauthenticated_writes", allow_unauthenticated_writes),
+    ):
+        if not isinstance(flag, bool):
+            # A string "false" is truthy: it used to enable
+            # unauthenticated writes and X-Forwarded-For trust.
+            raise TypeError(f"{param} must be a bool, got {type(flag).__name__}")
     if actor is not None and not isinstance(actor, str):
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
     work = World(name, dir=dir, invariants=invariants)
@@ -335,17 +397,27 @@ def create_app(
         return None
 
     @app.get("/health")
-    def health() -> dict[str, Any]:
+    def health(request: Request) -> Any:
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         return {"ok": True, "world": work.name, "version": work.version}
 
     @app.get("/v1/state")
     def get_state(
-        request: Request, version: int | None = None, checkpoint: str | None = None
+        request: Request, version: str | None = None, checkpoint: str | None = None
     ) -> JSONResponse:
         denied = _read_guard(request)
         if denied is not None:
             return denied
-        if version is not None and checkpoint is not None:
+        unknown = _unknown_query(request, {"version", "checkpoint"})
+        if unknown is not None:
+            return unknown
+        parsed_version = _strict_int_param(version, "version")
+        if isinstance(parsed_version, JSONResponse):
+            return parsed_version
+        version_int = parsed_version
+        if version_int is not None and checkpoint is not None:
             return JSONResponse(
                 status_code=400,
                 content={
@@ -380,12 +452,12 @@ def create_app(
             return JSONResponse(
                 status_code=200, content={"version": seq, "state": state}
             )
-        if version is None and work.version == 0:
+        if version_int is None and work.version == 0:
             # An empty world has no committed row; state() with no
             # version returns {} in core, so mirror that over HTTP
             # instead of 404ing on version 0.
             return JSONResponse(status_code=200, content={"version": 0, "state": {}})
-        seq = work.version if version is None else version
+        seq = work.version if version_int is None else version_int
         try:
             state = work.state(version=seq)
         except KeyError as e:
@@ -402,9 +474,17 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
+        unknown = _unknown_body(
+            body, {"state", "actor", "note", "expected_version", "idempotency_key"}
+        )
+        if unknown is not None:
+            return unknown
         if not isinstance(body.get("state"), dict):
             return _bad_request("state must be an object")
         if not _is_str_or_null(body.get("actor")):
@@ -459,9 +539,15 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
+        unknown = _unknown_body(body, {"name"})
+        if unknown is not None:
+            return unknown
         if not isinstance(body.get("name", ""), str):
             # A null name is not "no name": it used to 500 here (the
             # core regex got None) and silently re-commit the tip on
@@ -481,9 +567,17 @@ def create_app(
         denied = await _guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         body = await _read_body(request, max_body_bytes=max_body_bytes)
         if isinstance(body, JSONResponse):
             return body
+        unknown = _unknown_body(
+            body, {"name", "actor", "note", "expected_version", "idempotency_key"}
+        )
+        if unknown is not None:
+            return unknown
         if not isinstance(body.get("name", ""), str):
             # Same null-name guard as the checkpoint route: a null
             # name used to silently re-commit the current tip.
@@ -533,24 +627,43 @@ def create_app(
         )
 
     @app.get("/v1/history")
-    def get_history(request: Request, limit: int | None = None) -> Any:
+    def get_history(request: Request, limit: str | None = None) -> Any:
         denied = _read_guard(request)
         if denied is not None:
             return denied
-        if limit is not None and limit < 0:
+        unknown = _unknown_query(request, {"limit"})
+        if unknown is not None:
+            return unknown
+        parsed_limit = _strict_int_param(limit, "limit")
+        if isinstance(parsed_limit, JSONResponse):
+            return parsed_limit
+        limit_int = parsed_limit
+        if limit_int is not None and limit_int < 0:
             # SQLite treats a negative LIMIT as unlimited, so an
             # unvalidated negative limit silently returns the whole
             # log (Prompt 8).
             return _bad_request("limit must be zero or more")
-        return {"history": work.history(limit=limit)}
+        return {"history": work.history(limit=limit_int)}
 
     @app.get("/v1/proposals/{seq}")
-    def get_proposal(request: Request, seq: int) -> JSONResponse:
+    def get_proposal(request: Request, seq: str) -> JSONResponse:
         denied = _read_guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
+        parsed_seq = _strict_int_param(seq, "seq")
+        if isinstance(parsed_seq, JSONResponse) or parsed_seq is None:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "error": "bad_request",
+                    "detail": "path.seq: input should be a valid integer",
+                },
+            )
         try:
-            proposal = work.proposal(seq)
+            proposal = work.proposal(parsed_seq)
         except KeyError as e:
             return JSONResponse(
                 status_code=404, content={"error": "not_found", "detail": str(e)}
@@ -566,6 +679,9 @@ def create_app(
         denied = _read_guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         return {"checkpoints": work.checkpoints()}
 
     @app.get("/v1/verify")
@@ -573,6 +689,9 @@ def create_app(
         denied = _read_guard(request)
         if denied is not None:
             return denied
+        unknown = _unknown_query(request, set())
+        if unknown is not None:
+            return unknown
         return {"ok": work.verify()}
 
     return app
