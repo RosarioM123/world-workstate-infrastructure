@@ -197,6 +197,7 @@ class SqliteReceiptStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # RLock: record() re-enters get() on the conflict path.
         self._lock = threading.RLock()
+        self._closed = False
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(
@@ -207,9 +208,14 @@ class SqliteReceiptStore:
         )
         self._conn.commit()
 
+    def _require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("receipt store is closed")
+
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
         import sqlite3
 
+        self._require_open()
         key = _validate_receipt(receipt)
         body = _canonical(receipt)
         with self._lock:
@@ -231,6 +237,7 @@ class SqliteReceiptStore:
             return _deepcopy_state(receipt)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
+        self._require_open()
         _validate_lookup_key(idempotency_key)
         with self._lock:
             row = self._conn.execute(
@@ -244,6 +251,7 @@ class SqliteReceiptStore:
 
     def prune_before(self, timestamp: float) -> int:
         """Delete receipts recorded before ``timestamp``; return count."""
+        self._require_open()
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             cur = self._conn.execute(
@@ -253,12 +261,21 @@ class SqliteReceiptStore:
             return cur.rowcount
 
     def __len__(self) -> int:
+        self._require_open()
         with self._lock:
             row = self._conn.execute("SELECT COUNT(*) FROM receipts").fetchone()
         return int(row[0])
 
     def close(self) -> None:
+        """Close the store; harmless to call more than once.
+
+        Operations after close raise RuntimeError with a clear
+        message instead of leaking sqlite3.ProgrammingError.
+        """
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             self._conn.close()
 
     def __enter__(self) -> Self:
