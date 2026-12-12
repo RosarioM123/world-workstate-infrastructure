@@ -121,9 +121,15 @@ class LangGraphCheckpointer:
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             records = section.setdefault(thread_id, [])
-            records[:] = [
-                r for r in records if r["checkpoint"].get("id") != checkpoint_id
-            ]
+            for index, existing in enumerate(records):
+                if existing["checkpoint"].get("id") == checkpoint_id:
+                    # Re-put of an existing id updates in place.
+                    # Moving it to the tip regressed latest and
+                    # rewired parent lineage on an idempotent
+                    # retry; identical content is a no-op the
+                    # section guard turns into no ledger write.
+                    records[index] = record
+                    return section, None
             records.append(record)
             return section, None
 
