@@ -67,13 +67,13 @@ class _FrozenDict(dict):
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("ground_truth is immutable")
 
-    __setitem__ = _refuse  # type: ignore[assignment]
-    __delitem__ = _refuse  # type: ignore[assignment]
-    clear = _refuse  # type: ignore[assignment]
-    pop = _refuse  # type: ignore[assignment]
-    popitem = _refuse  # type: ignore[assignment]
-    setdefault = _refuse  # type: ignore[assignment]
-    update = _refuse  # type: ignore[assignment]
+    __setitem__ = _refuse
+    __delitem__ = _refuse
+    clear = _refuse
+    pop = _refuse
+    popitem = _refuse
+    setdefault = _refuse
+    update = _refuse
 
 
 class _FrozenList(list):
@@ -82,18 +82,18 @@ class _FrozenList(list):
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("ground_truth is immutable")
 
-    __setitem__ = _refuse  # type: ignore[assignment]
-    __delitem__ = _refuse  # type: ignore[assignment]
-    __iadd__ = _refuse  # type: ignore[assignment]
-    __imul__ = _refuse  # type: ignore[assignment]
-    append = _refuse  # type: ignore[assignment]
-    clear = _refuse  # type: ignore[assignment]
-    extend = _refuse  # type: ignore[assignment]
-    insert = _refuse  # type: ignore[assignment]
-    pop = _refuse  # type: ignore[assignment]
-    remove = _refuse  # type: ignore[assignment]
-    reverse = _refuse  # type: ignore[assignment]
-    sort = _refuse  # type: ignore[assignment]
+    __setitem__ = _refuse
+    __delitem__ = _refuse
+    __iadd__ = _refuse
+    __imul__ = _refuse
+    append = _refuse
+    clear = _refuse
+    extend = _refuse
+    insert = _refuse
+    pop = _refuse
+    remove = _refuse
+    reverse = _refuse
+    sort = _refuse
 
 
 @dataclass(frozen=True)

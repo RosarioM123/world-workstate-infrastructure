@@ -13,7 +13,6 @@ import pytest
 
 from world import World, ed25519
 from world import transactions as tx
-from world.adapters import LangGraphCheckpointer, LettaMemoryAdapter
 from world.actors import (
     Actor,
     ActorRegistry,
@@ -22,6 +21,7 @@ from world.actors import (
     load_registry,
     save_registry,
 )
+from world.adapters import LangGraphCheckpointer, LettaMemoryAdapter
 from world.benchmarks import (
     Bench,
     BenchTask,
@@ -361,7 +361,7 @@ def test_receipt_store_cross_check(tmp_path):
     tx.authorize(world, "t1", actor="agent")
     key = tx.begin_execution(world, "t1", actor="agent")
     store.record({"idempotency_key": key, "amount": 10})
-    with pytest.raises(Exception):
+    with pytest.raises(tx.TransactionError):
         tx.record_observation(
             world, "t1", {"idempotency_key": key, "amount": 999},
             actor="agent", receipt_store=store,
@@ -381,7 +381,7 @@ def test_reconcile_receipt_store_cross_check(tmp_path):
     tx.authorize(world, "t1", actor="agent")
     key = tx.begin_execution(world, "t1", actor="agent")
     store.record({"idempotency_key": key, "amount": 10})
-    with pytest.raises(Exception):
+    with pytest.raises(tx.TransactionError):
         tx.reconcile(
             world, "t1",
             lambda _k: {"idempotency_key": key, "amount": 999},
