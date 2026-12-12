@@ -69,6 +69,9 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
             raise ValueError(f"step {i} kind must be a non-empty string")
         if not isinstance(payload, dict):
             raise TypeError(f"step {i} payload must be a dict")
+        # Strict JSON upfront for every step and compensation, so
+        # an invalid later payload cannot orphan earlier steps.
+        payload = tx._strict_json_copy(payload, f"step {i} payload")
         reserved = {"saga_id", "step_index"} & set(payload)
         if reserved:
             raise ValueError(
@@ -85,6 +88,12 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
                 raise ValueError(f"step {i} compensation kind is required")
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
+            compensation = {
+                "kind": compensation["kind"],
+                "payload": tx._strict_json_copy(
+                    compensation["payload"], f"step {i} compensation payload"
+                ),
+            }
             reserved = {"saga_id", "compensates"} & set(compensation["payload"])
             if reserved:
                 raise ValueError(
@@ -189,10 +198,20 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         if statuses[step["tx_id"]] in _COMPLETED and step.get("compensation") is None
     ]
     needs_undo = any(status in _COMPLETED for status in statuses.values())
-    if saga.get("compensating") and _compensation_done(w, saga, statuses):
+    if len(completed) == len(saga["steps"]):
+        # Every step committed, including a step that failed,
+        # triggered compensation, and later succeeded. Resolve to
+        # a terminal state instead of compensating forever, unless
+        # a valid compensation is still in flight.
+        inflight, committed_comp = _compensation_activity(w, saga)
+        if inflight:
+            overall = "compensating"
+        elif committed_comp:
+            overall = "compensated"
+        else:
+            overall = "completed"
+    elif saga.get("compensating") and _compensation_done(w, saga, statuses):
         overall = "compensated"
-    elif len(completed) == len(saga["steps"]) and not saga.get("compensating"):
-        overall = "completed"
     elif saga.get("compensating"):
         overall = "compensating"
     elif (
@@ -222,9 +241,28 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
 
 
 def _compensation_records(
+    world: World, saga_id: str, step: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Valid compensations for one step: markers AND declared kind.
+
+    A transaction that merely carries the saga markers with an
+    unrelated kind is a squat, not a compensation; counting it
+    blocked compensation forever. Squats are reported separately
+    by :func:`_squatted_compensations`.
+    """
+    compensation = step.get("compensation")
+    if compensation is None:
+        return []
+    return [
+        record
+        for record in _marker_records(world, saga_id, step["tx_id"])
+        if record.get("kind") == compensation.get("kind")
+    ]
+
+
+def _marker_records(
     world: World, saga_id: str, step_tx_id: str
 ) -> list[dict[str, Any]]:
-    """Transactions that are compensations for one step of this saga."""
     out = []
     for record in tx.list_transactions(world):
         if not isinstance(record, dict):
@@ -239,6 +277,32 @@ def _compensation_records(
     return out
 
 
+def _squatted_compensations(
+    world: World, saga_id: str, step: dict[str, Any]
+) -> list[dict[str, Any]]:
+    compensation = step.get("compensation")
+    if compensation is None:
+        return []
+    return [
+        record
+        for record in _marker_records(world, saga_id, step["tx_id"])
+        if record.get("kind") != compensation.get("kind")
+    ]
+
+
+def _compensation_activity(world: World, saga: dict[str, Any]) -> tuple[bool, bool]:
+    """(any valid compensation in flight, any committed)."""
+    inflight = False
+    committed = False
+    for step in saga["steps"]:
+        for record in _compensation_records(world, saga["saga_id"], step):
+            if record.get("status") == tx.COMMITTED:
+                committed = True
+            elif record.get("status") != tx.ABORTED:
+                inflight = True
+    return inflight, committed
+
+
 def _compensation_done(
     world: World, saga: dict[str, Any], statuses: dict[str, str]
 ) -> bool:
@@ -249,7 +313,7 @@ def _compensation_done(
             continue
         if step.get("compensation") is None:
             continue
-        comps = _compensation_records(world, saga["saga_id"], step["tx_id"])
+        comps = _compensation_records(world, saga["saga_id"], step)
         if not any(c.get("status") == tx.COMMITTED for c in comps):
             return False
         done_any = True
@@ -302,7 +366,12 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         if compensation is None:
             uncompensatable.append(step["tx_id"])
             continue
-        comps = _compensation_records(w, saga_id, step["tx_id"])
+        if _squatted_compensations(w, saga_id, step):
+            # Marker squat by an unrelated transaction: name it
+            # blocked and still plan the real compensation under
+            # a fresh id below.
+            blocked.append(step["tx_id"])
+        comps = _compensation_records(w, saga_id, step)
         if any(c.get("status") != tx.ABORTED for c in comps):
             continue  # in flight or done; recomputing stays a no-op
         plan.append(
