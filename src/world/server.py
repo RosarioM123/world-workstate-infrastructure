@@ -97,8 +97,7 @@ async def _read_body(
                 content={
                     "error": "payload_too_large",
                     "detail": (
-                        f"body is {declared_len} bytes, "
-                        f"limit is {max_body_bytes}"
+                        f"body is {declared_len} bytes, limit is {max_body_bytes}"
                     ),
                 },
             )

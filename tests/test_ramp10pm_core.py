@@ -6,8 +6,7 @@ import sqlite3
 
 import pytest
 
-from world import World
-from world import fieldcrypto
+from world import World, fieldcrypto
 from world.core import ConflictError, InvariantViolation
 from world.invariants import (
     finite_numbers,
@@ -48,14 +47,16 @@ def test_server_non_ascii_key_and_note_null_and_auth_rate_limit(tmp_path):
     from world.server import create_app
 
     c = TestClient(
-        create_app("srv", dir=str(tmp_path), api_key="cle-secrete-ü", write_limit_per_min=3),
+        create_app(
+            "srv", dir=str(tmp_path), api_key="cle-secrete-ü", write_limit_per_min=3
+        ),
         raise_server_exceptions=False,
     )
     # Wrong non-ASCII header value: clean 401, not 500.
     r = c.post(
         "/v1/update",
         json={"state": {"a": 1}},
-        headers={"x-api-key": "mauvais-ü".encode("utf-8")},
+        headers={"x-api-key": "mauvais-ü".encode()},
     )
     assert r.status_code == 401
     # note:null is 400 (auth via latin-1 transported utf-8 bytes may not
@@ -84,13 +85,18 @@ def test_server_content_length_precheck(tmp_path):
 
     c = TestClient(
         create_app(
-            "srv", dir=str(tmp_path), allow_unauthenticated_writes=True,
+            "srv",
+            dir=str(tmp_path),
+            allow_unauthenticated_writes=True,
             max_body_bytes=10,
         ),
         raise_server_exceptions=False,
     )
-    r = c.post("/v1/update", content=b'{"state":{"a":123456789}}',
-               headers={"content-type": "application/json"})
+    r = c.post(
+        "/v1/update",
+        content=b'{"state":{"a":123456789}}',
+        headers={"content-type": "application/json"},
+    )
     assert r.status_code == 413
 
 
@@ -115,8 +121,9 @@ def test_verify_legacy_row_still_accepted(tmp_path):
         "SELECT prev_hash, seq, timestamp, actor, note, status, state FROM versions"
     ).fetchone()
     legacy = hashlib.sha256(
-        "\n".join([row[0], str(row[1]), row[2], row[3] or "", row[4] or "",
-                   row[5], row[6]]).encode()
+        "\n".join(
+            [row[0], str(row[1]), row[2], row[3] or "", row[4] or "", row[5], row[6]]
+        ).encode()
     ).hexdigest()
     cx.execute("UPDATE versions SET hash=? WHERE seq=1", (legacy,))
     cx.commit()
@@ -145,8 +152,12 @@ def test_merkle_non_hex_clean(tmp_path):
 # 3 store_field_keys
 def _record(**over):
     rec = {
-        "key_id": "k1", "seq": 1, "field": "s", "wrapped_key": "{}",
-        "key_fp": "fp", "created_at": "2026-01-01T00:00:00+00:00",
+        "key_id": "k1",
+        "seq": 1,
+        "field": "s",
+        "wrapped_key": "{}",
+        "key_fp": "fp",
+        "created_at": "2026-01-01T00:00:00+00:00",
     }
     rec.update(over)
     return rec
@@ -178,11 +189,14 @@ def test_invariants_dotted_literal_keys():
         type_stable()({"a.b": 5}, {"a.b": "x"})
     # dict(path) collision: {'a.b':1} vs {'a':{'b':2}} both dotted a.b
     with pytest.raises(InvariantViolation):
-        immutable_fields("a.b", "*")({"a.b": 1, "a": {"b": 1}},
-                                     {"a.b": 9, "a": {"b": 1}})
+        immutable_fields("a.b", "*")(
+            {"a.b": 1, "a": {"b": 1}}, {"a.b": 9, "a": {"b": 1}}
+        )
     with pytest.raises(InvariantViolation):
-        respect_locks()({"_locks": ["*"], "a.b": 1, "a": {"b": 1}},
-                        {"_locks": ["*"], "a.b": 9, "a": {"b": 1}})
+        respect_locks()(
+            {"_locks": ["*"], "a.b": 1, "a": {"b": 1}},
+            {"_locks": ["*"], "a.b": 9, "a": {"b": 1}},
+        )
 
 
 def test_invariants_type_change_visible():
@@ -190,8 +204,7 @@ def test_invariants_type_change_visible():
         with pytest.raises(InvariantViolation):
             immutable_fields("x")({"x": old}, {"x": new})
         with pytest.raises(InvariantViolation):
-            respect_locks()({"_locks": ["x"], "x": old},
-                            {"_locks": ["x"], "x": new})
+            respect_locks()({"_locks": ["x"], "x": old}, {"_locks": ["x"], "x": new})
 
 
 def test_blame_and_diff_type_change(tmp_path):
@@ -263,8 +276,10 @@ def test_encrypt_aliasing_not_shared(tmp_path):
     assert fieldcrypto.is_envelope(new_state["x"]["secret"])
     assert new_state["y"] == {"secret": "s"}
     w.store_field_keys(records)
-    assert w.decrypt_fields(MASTER, new_state) == {"x": {"secret": "s"},
-                                                   "y": {"secret": "s"}}
+    assert w.decrypt_fields(MASTER, new_state) == {
+        "x": {"secret": "s"},
+        "y": {"secret": "s"},
+    }
     # Note: an envelope aliased to a different path correctly fails
     # AAD authentication there; that is transplant protection.
 
@@ -340,8 +355,7 @@ def test_fieldcrypto_legacy_envelope_decrypts():
 # 8 core misc
 def test_verify_inclusion_rejects_empty_and_nonhex():
     assert World.verify_inclusion({"leaf": "", "siblings": [], "root": ""}) is False
-    assert World.verify_inclusion(
-        {"leaf": "zz", "siblings": [], "root": "zz"}) is False
+    assert World.verify_inclusion({"leaf": "zz", "siblings": [], "root": "zz"}) is False
     leaf = "ab" * 32
     assert World.verify_inclusion({"leaf": leaf, "siblings": [], "root": leaf})
 
@@ -405,8 +419,10 @@ def test_cli_import_missing_state_and_nonstring_note(tmp_path, capsys):
     f.write_text(json.dumps({"status": "COMMITTED", "seq": 1}) + "\n")
     assert main(["--dir", str(tmp_path), "import", "vault", "--file", str(f)]) == 1
     assert "state" in capsys.readouterr().err
-    f.write_text(json.dumps(
-        {"status": "COMMITTED", "seq": 1, "state": {"a": 1}, "note": 42}) + "\n")
+    f.write_text(
+        json.dumps({"status": "COMMITTED", "seq": 1, "state": {"a": 1}, "note": 42})
+        + "\n"
+    )
     assert main(["--dir", str(tmp_path), "import", "vault2", "--file", str(f)]) == 1
 
 
@@ -424,8 +440,16 @@ def test_cli_export_refuses_overwrite_own_db(tmp_path, capsys):
 
     w = _world(tmp_path)
     w.update({"a": 1})
-    rc = main(["--dir", str(tmp_path), "export", "vault",
-               "--file", str(tmp_path / "vault.db")])
+    rc = main(
+        [
+            "--dir",
+            str(tmp_path),
+            "export",
+            "vault",
+            "--file",
+            str(tmp_path / "vault.db"),
+        ]
+    )
     assert rc == 1
     assert w.verify() and w.state() == {"a": 1}
 
@@ -444,5 +468,4 @@ def test_cli_numeric_parsers_strict():
         with pytest.raises(SystemExit):
             build_parser().parse_args(argv)
     assert build_parser().parse_args(["serve", "w", "--port", "8000"]).port == 8000
-    assert build_parser().parse_args(
-        ["history", "w", "--limit", "-5"]).limit == -5
+    assert build_parser().parse_args(["history", "w", "--limit", "-5"]).limit == -5

@@ -195,8 +195,9 @@ def _require_string_keys(state: dict[str, Any]) -> None:
             # crashed it; the stored document must be the document
             # the caller wrote.
             raise ValueError(
-                "state values must be JSON types (object, array, "
-                f"string, number, bool, null), got {type(node).__name__}"
+                "state is not JSON-serializable: values must be JSON "
+                "types (object, array, string, number, bool, null), "
+                f"got {type(node).__name__}"
             )
 
 
@@ -378,9 +379,7 @@ def _json_equal(a: Any, b: Any) -> bool:
 
 
 def _canonical_value(value: Any) -> str:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def _get_path(doc: Any, path: str) -> Any:
@@ -466,9 +465,7 @@ def _resolve_encrypt_field(doc: Any, field: str) -> Any:
                 return _MISSING
             cur = cur[part]
         elif isinstance(cur, list):
-            if part.isdigit() and not (
-                _is_index_part(part) and str(int(part)) == part
-            ):
+            if part.isdigit() and not (_is_index_part(part) and str(int(part)) == part):
                 raise ValueError(
                     f"field {field!r} has a non-canonical list index "
                     f"{part!r}; use the canonical decimal index"
@@ -1006,8 +1003,7 @@ class World:
                 current = self.version
                 if expected_version != current:
                     raise ConflictError(
-                        f"expected version {expected_version}, "
-                        f"current is {current}"
+                        f"expected version {expected_version}, current is {current}"
                     )
             return []
         seqs: list[int] = []
@@ -1711,10 +1707,13 @@ class World:
         old_public_key = _require_bytes_like(old_public_key, "public_key")
         if cert.get("alg") != "ed25519-rotation":
             return False
-        if not all(
-            isinstance(cert.get(k), str)
-            for k in ("name", "hash", "old_kid", "new_kid", "new_pub", "sig")
-        ) or type(cert.get("seq")) is not int:
+        if (
+            not all(
+                isinstance(cert.get(k), str)
+                for k in ("name", "hash", "old_kid", "new_kid", "new_pub", "sig")
+            )
+            or type(cert.get("seq")) is not int
+        ):
             return False
         name = cert["name"]
         seq = cert["seq"]
@@ -1795,7 +1794,7 @@ class World:
         # leaving ciphertext where plaintext belongs. Reject cleanly.
         split_fields = [field.split(".") for field in field_list]
         for i, parts in enumerate(split_fields):
-            for other in split_fields[i + 1:]:
+            for other in split_fields[i + 1 :]:
                 n = min(len(parts), len(other))
                 if parts[:n] == other[:n]:
                     raise ValueError(
@@ -2291,7 +2290,11 @@ class World:
         """
         if not isinstance(proof, dict):
             return False
-        leaf, root, siblings = proof.get("leaf"), proof.get("root"), proof.get("siblings")
+        leaf, root, siblings = (
+            proof.get("leaf"),
+            proof.get("root"),
+            proof.get("siblings"),
+        )
         if not _is_hex_hash(leaf) or not _is_hex_hash(root):
             return False
         if not isinstance(siblings, list):

@@ -11,8 +11,8 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import quote
 from typing import Any
+from urllib.parse import quote
 
 from . import __version__
 from . import fieldcrypto as _fieldcrypto
@@ -59,7 +59,9 @@ def _is_world_db(path: Path) -> bool:
     try:
         # Quote the path: a storage dir containing "?" or "#" would
         # otherwise be parsed as URI query/fragment and list breaks.
-        with closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)) as cx:
+        with closing(
+            sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
+        ) as cx:
             row = cx.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'"
             ).fetchone()
@@ -484,9 +486,7 @@ def cmd_export(args: argparse.Namespace) -> int:
     if args.file and args.file != "-":
         target = Path(args.file).expanduser().resolve()
         own = {w.path.resolve()}
-        own.update(
-            Path(str(w.path) + suffix).resolve() for suffix in ("-wal", "-shm")
-        )
+        own.update(Path(str(w.path) + suffix).resolve() for suffix in ("-wal", "-shm"))
         if target in own:
             raise ValueError(
                 f"refusing to export over the world's own database {target}"
@@ -543,7 +543,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 if field not in row:
                     raise ValueError(f"malformed field_key record: missing {field!r}")
                 if not isinstance(row[field], str):
-                    raise ValueError(
+                    raise TypeError(
                         f"malformed field_key record: {field!r} must be a string"
                     )
             if row.get("seq") is not None and type(row.get("seq")) is not int:
@@ -573,9 +573,8 @@ def cmd_import(args: argparse.Namespace) -> int:
                 f"malformed export row seq {row.get('seq')}: missing 'state'"
             )
         if not isinstance(row["state"], dict):
-            raise ValueError(
-                f"malformed export row seq {row.get('seq')}: "
-                "'state' must be an object"
+            raise TypeError(
+                f"malformed export row seq {row.get('seq')}: 'state' must be an object"
             )
         for name in ("note", "actor"):
             if row.get(name) is not None and not isinstance(row.get(name), str):

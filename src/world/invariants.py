@@ -105,7 +105,9 @@ def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
             yield pfx, node
 
 
-def _targets(new: dict[str, Any], paths: tuple[str, ...]) -> Iterator[tuple[_Path, Any]]:
+def _targets(
+    new: dict[str, Any], paths: tuple[str, ...]
+) -> Iterator[tuple[_Path, Any]]:
     if not paths:
         yield from _walk_leaves(new)
     else:
@@ -290,9 +292,7 @@ def finite_numbers(*paths: str) -> Invariant:
             # and overflows on huge ints (10**400) with a raw
             # OverflowError and no REJECTED row.
             if isinstance(value, float) and not math.isfinite(value):
-                raise InvariantViolation(
-                    f"finite_numbers: {_display(path)} = {value}"
-                )
+                raise InvariantViolation(f"finite_numbers: {_display(path)} = {value}")
 
     return check
 
