@@ -124,6 +124,9 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
 
     for e in state.evidence:
         add(("source", e.source_id), ("evidence", e.id))
+        # A challenger puts everything resting on the challenged
+        # item in its blast radius, not just the item itself.
+        add(("evidence", e.id), ("evidence", e.challenges))
     for c in state.claims:
         for eid in c.evidence_ids:
             add(("evidence", eid), ("claim", c.id))

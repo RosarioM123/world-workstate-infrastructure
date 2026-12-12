@@ -316,12 +316,16 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
         # no claim linking the pair. Claim id slot names the route.
         if (
             item.challenges
-            and item.id
             and item.challenges != item.id
             and item.stance == "contradicts"
             and item.challenges in by_id
         ):
-            challenged.setdefault(item.challenges, (item.id, "direct challenge"))
+            # An id-less challenger is rejected by validate_state,
+            # but on an unvalidated state it must still count: a
+            # recorded contradiction never reads as settled support.
+            challenged.setdefault(
+                item.challenges, (item.id or "(anonymous)", "direct challenge")
+            )
     return challenged
 
 
