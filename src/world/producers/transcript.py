@@ -38,12 +38,32 @@ _MAX_ATTEMPTS = 10
 
 
 def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return a copy of *state* with the parsed *items* appended."""
+    """Return a copy of *state* with the parsed *items* appended.
+
+    An existing ``transcript`` bucket must already have the shape
+    this producer writes (a dict of lists of item dicts). Anything
+    else is rejected with ValueError instead of being silently
+    replaced (losing whatever was recorded there) or crashing on
+    append: strict validation over silent data loss.
+    """
     merged = _deepcopy_state(state)
     bucket = merged.get("transcript")
-    if not isinstance(bucket, dict):
+    if bucket is None:
         bucket = {}
         merged["transcript"] = bucket
+    if not isinstance(bucket, dict):
+        raise ValueError(
+            f"existing transcript bucket must be a dict, "
+            f"got {type(bucket).__name__}: refusing to discard it"
+        )
+    for kind_key, entries in bucket.items():
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, dict) for entry in entries
+        ):
+            raise ValueError(
+                f"existing transcript bucket entry {kind_key!r} must "
+                "be a list of item dicts: refusing to discard it"
+            )
     for item in items:
         kind_key = _KIND_KEYS.get(item.get("kind", ""), "notes")
         bucket.setdefault(kind_key, []).append(
