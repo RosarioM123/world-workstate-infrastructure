@@ -53,6 +53,7 @@ Guarantees and limits, stated plainly:
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections.abc import Callable
@@ -98,10 +99,78 @@ def _require_str(value: Any, label: str) -> str:
     return value
 
 
-def _require_payload(value: Any) -> dict[str, Any]:
+def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
+    """Strict JSON only, mirroring signed_events payload validation.
+
+    Tuples used to coerce to lists, int keys to strings, and NaN
+    to a non-JSON token, so the returned record differed from the
+    stored one. Reject instead, iteratively, and return an
+    isolated copy.
+    """
     if not isinstance(value, dict):
-        raise TypeError(f"payload must be a dict, got {type(value).__name__}")
-    return value
+        raise TypeError(f"{label} must be a dict, got {type(value).__name__}")
+    seen: set[int] = set()
+    stack: list[Any] = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                raise ValueError(f"{label} must not contain cycles or shared nodes")
+            seen.add(id(node))
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if not isinstance(key, str):
+                    raise TypeError(
+                        f"{label} keys must be strings, got {type(key).__name__}"
+                    )
+                stack.append(item)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, (bool, int, str)) or node is None:
+            pass
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError(f"{label} numbers must be finite")
+        else:
+            raise TypeError(
+                f"{label} values must be JSON values, got {type(node).__name__}"
+            )
+    return json.loads(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    )
+
+
+def _canonical_json(value: dict[str, Any]) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _cross_check_receipt_store(receipt: dict[str, Any], receipt_store: Any) -> None:
+    """Converge a receipt with an external receipt store.
+
+    A different receipt already stored for the idempotency key is
+    a conflict and raises before any transaction state changes.
+    A matching receipt is fine. An absent receipt is recorded
+    into the store so the two records cannot diverge silently.
+    Without ``receipt_store=`` the caller owns keeping the
+    transaction receipt and any external store in agreement.
+    """
+    if receipt_store is None:
+        return
+    get = getattr(receipt_store, "get", None)
+    record = getattr(receipt_store, "record", None)
+    if not callable(get) or not callable(record):
+        raise TypeError("receipt_store must provide get() and record()")
+    existing = get(receipt["idempotency_key"])
+    if existing is not None:
+        if _canonical_json(_strict_json_copy(existing, "receipt")) != _canonical_json(
+            receipt
+        ):
+            raise TransactionError(
+                "receipt conflicts with the receipt already in the "
+                "receipt store for this idempotency key; original preserved"
+            )
+        return
+    record(_deepcopy_state(receipt))
 
 
 def _coerce_world(world: World | str) -> World:
@@ -254,7 +323,11 @@ def propose(
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
-    _require_payload(payload)
+    payload = _strict_json_copy(payload)
+    if "requires_approval" in payload and not isinstance(
+        payload["requires_approval"], bool
+    ):
+        raise TypeError("payload requires_approval must be a bool")
     if "max_attempts" in payload:
         cap = payload["max_attempts"]
         if isinstance(cap, bool) or not isinstance(cap, int):
@@ -268,7 +341,7 @@ def propose(
         "updated_at": now,
         "tx_id": tx_id,
         "kind": kind,
-        "payload": _deepcopy_state(payload),
+        "payload": payload,
         "actor": actor,
         "idempotency_key": f"txkey-{tx_id}",
         "status": PROPOSED,
@@ -342,7 +415,12 @@ def authorize(
                 f"transaction {tx_id!r} already has a receipt; "
                 "it cannot be re-authorized or re-executed"
             )
-        if record["payload"].get("requires_approval"):
+        declared = record["payload"].get("requires_approval", False)
+        if not isinstance(declared, bool):
+            raise TransactionError(
+                "stored requires_approval is not a bool; refusing to guess"
+            )
+        if declared:
             if approver is None:
                 raise TransactionError(f"transaction {tx_id!r} requires an approver")
             if approver == record["actor"]:
@@ -376,11 +454,16 @@ def begin_execution(
         and cap is not None
         and int(current["attempts"]) >= int(cap)
     ):
+        # Fail closed: flagging is a VERIFY transition, so an
+        # EXECUTE-only actor gets PermissionDenied here and the
+        # transaction stays authorized instead of escalating
+        # under a permission the actor does not hold.
         flag_for_review(
             w,
             tx_id,
             actor=actor,
             reason=f"max_attempts {cap} reached; escalating instead of retrying",
+            registry=registry,
         )
         raise TransactionError(
             f"transaction {tx_id!r} reached max_attempts {cap}; moved to needs_review"
@@ -408,19 +491,27 @@ def record_observation(
     *,
     actor: str,
     registry: ActorRegistry | None = None,
+    receipt_store: Any = None,
 ) -> dict[str, Any]:
     """Move executing to observed, storing the external receipt.
 
     The receipt must carry the transaction's idempotency key; a receipt
     naming any other key is rejected, so a stray or forged receipt for
-    a different action cannot complete this transaction.
+    a different action cannot complete this transaction. Pass
+    ``receipt_store=`` to cross-check against the durable receipt
+    store (conflict raises, absence records); without it, keeping
+    the two records in agreement is the caller's responsibility.
     """
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
-    if not isinstance(receipt, dict):
-        raise TypeError(f"receipt must be a dict, got {type(receipt).__name__}")
+    receipt = _strict_json_copy(receipt, "receipt")
     w = _coerce_world(world)
+    current = get_transaction(w, tx_id)
+    if receipt.get("idempotency_key") == current["idempotency_key"] and not (
+        set(receipt) <= {"idempotency_key"}
+    ):
+        _cross_check_receipt_store(receipt, receipt_store)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         if receipt.get("idempotency_key") != record["idempotency_key"]:
@@ -454,6 +545,10 @@ def verify(
     cannot mutate the stored receipt or payload. A callback that
     raises proves nothing either way: the transaction moves to
     needs_review with the error recorded, never to verified.
+    Verification runs only from observed, before the callback is
+    invoked, and the callback must return an actual bool: a truthy
+    string like "false" is an error with no state change, never a
+    verification.
     """
     _require_str(actor, "actor")
     if registry is not None:
@@ -461,19 +556,32 @@ def verify(
     if not callable(check):
         raise TypeError("check must be callable")
     w = _coerce_world(world)
+    current = get_transaction(w, tx_id)
+    if current["status"] != OBSERVED:
+        raise TransactionError(
+            f"only an observed transaction can be verified, "
+            f"this one is {current['status']}"
+        )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record["status"] != OBSERVED:
+            raise TransactionError(
+                f"only an observed transaction can be verified, "
+                f"this one is {record['status']}"
+            )
         try:
-            ok = bool(
-                check(
-                    _deepcopy_state(record["receipt"]),
-                    _deepcopy_state(record["payload"]),
-                )
+            ok = check(
+                _deepcopy_state(record["receipt"]),
+                _deepcopy_state(record["payload"]),
             )
         except Exception as e:  # noqa: BLE001 - a crashing check is unknown
             record = _move(record, NEEDS_REVIEW)
             record["review_reason"] = f"verification check raised: {e}"
             return record
+        if not isinstance(ok, bool):
+            raise TypeError(
+                f"verification check must return a bool, got {type(ok).__name__}"
+            )
         return _move(record, VERIFIED if ok else NEEDS_REVIEW)
 
     return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
@@ -565,6 +673,7 @@ def reconcile(
     *,
     actor: str,
     registry: ActorRegistry | None = None,
+    receipt_store: Any = None,
 ) -> str:
     """Resolve an executing transaction whose outcome is unknown.
 
@@ -575,7 +684,15 @@ def reconcile(
     (classification ``"retryable"``). If lookup itself raises, the
     transaction is flagged needs_review and the classification is
     ``"unknown"``: an unreachable external record is never treated as
-    proof the action did not happen.
+    proof the action did not happen. Pass ``receipt_store=`` to
+    cross-check: a store receipt that conflicts with the lookup
+    receipt raises with no state change, and a store receipt found
+    when lookup reports absence is used as the observation rather
+    than declaring the action retryable. Without it, agreement
+    between lookup source and any store is the caller's problem.
+    Internal flag-for-review transitions honor ``registry=`` and
+    fail closed: PermissionDenied propagates and the transaction
+    stays executing.
     """
     _require_str(actor, "actor")
     if registry is not None:
@@ -597,12 +714,21 @@ def reconcile(
             tx_id,
             actor=actor,
             reason="reconciliation lookup failed; outcome unknown",
+            registry=registry,
         )
         return "unknown"
+    if receipt is None and receipt_store is not None:
+        get = getattr(receipt_store, "get", None)
+        if not callable(get):
+            raise TypeError("receipt_store must provide get() and record()")
+        receipt = get(str(current["idempotency_key"]))
     if receipt is not None:
+        try:
+            receipt = _strict_json_copy(receipt, "receipt")
+        except (TypeError, ValueError):
+            receipt = {"idempotency_key": None}
         if (
-            not isinstance(receipt, dict)
-            or receipt.get("idempotency_key") != current["idempotency_key"]
+            receipt.get("idempotency_key") != current["idempotency_key"]
             or set(receipt) <= {"idempotency_key"}
         ):
             flag_for_review(
@@ -610,8 +736,11 @@ def reconcile(
                 tx_id,
                 actor=actor,
                 reason="reconciliation found a receipt with a wrong key",
+                registry=registry,
             )
             return "unknown"
+
+        _cross_check_receipt_store(receipt, receipt_store)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
             record = _move(record, OBSERVED)
@@ -678,7 +807,7 @@ def reconcile_all(
             report["skipped"].append(tx_id)
             continue
         try:
-            classification = reconcile(w, tx_id, lookup, actor=actor)
+            classification = reconcile(w, tx_id, lookup, actor=actor, registry=registry)
         except TransactionError:
             # Raced with another reconciler or executor between the
             # listing and the per-transaction check. The other writer
