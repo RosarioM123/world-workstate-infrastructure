@@ -60,6 +60,18 @@ ARMS: tuple[str, ...] = (
     "world",
 )
 
+# The ground-truth key each bench is scored against. A task whose
+# ground_truth lacks its bench key (a typo like "decision", or an
+# empty dict) has nothing to score: validation must flag it and the
+# scorer must refuse, because empty-versus-empty otherwise reads as
+# a perfect 1.0.
+_TRUTH_KEYS = {
+    Bench.HANDOFF: "decisions",
+    Bench.RECOVERY: "actions",
+    Bench.EVIDENCE: "evidence",
+    Bench.DRIFT: "fields",
+}
+
 
 class _FrozenDict(dict):
     """Dict that refuses mutation; equality and JSON behave as dict."""
@@ -74,6 +86,7 @@ class _FrozenDict(dict):
     popitem = _refuse
     setdefault = _refuse
     update = _refuse
+    __ior__ = _refuse
 
 
 class _FrozenList(list):
@@ -162,6 +175,22 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
             problems.append(f"{task.task_id}: prompt must not be empty")
         if not task.domain.strip():
             problems.append(f"{task.task_id}: domain must not be empty")
+        truth_key = _TRUTH_KEYS[task.bench]
+        if truth_key not in task.ground_truth:
+            problems.append(
+                f"{task.task_id}: ground_truth must carry {truth_key!r} "
+                f"for bench {task.bench.value!r}"
+            )
+        elif not task.ground_truth[truth_key]:
+            problems.append(
+                f"{task.task_id}: ground_truth {truth_key!r} must not be empty"
+            )
+        for key in task.ground_truth:
+            if key != truth_key:
+                problems.append(
+                    f"{task.task_id}: unknown ground_truth key {key!r} "
+                    f"for bench {task.bench.value!r}"
+                )
         for key, ids in task.ground_truth.items():
             duplicates = sorted({item for item in ids if ids.count(item) > 1})
             for item in duplicates:
@@ -379,16 +408,24 @@ _SIMULATED_BEHAVIOR: dict[str, tuple[int, bool]] = {
     "world": (2, False),
 }
 
-_TRUTH_KEYS = {
-    Bench.HANDOFF: "decisions",
-    Bench.RECOVERY: "actions",
-    Bench.EVIDENCE: "evidence",
-    Bench.DRIFT: "fields",
-}
+def _truth_ids(task: BenchTask) -> set[str]:
+    """Ground-truth ids for a task; missing or empty truth is an error.
+
+    Scoring against absent truth used to return a perfect score for
+    an empty answer, so a malformed dataset read as a flawless run.
+    """
+    key = _TRUTH_KEYS[task.bench]
+    ids = task.ground_truth.get(key)
+    if not ids:
+        raise ValueError(
+            f"{task.task_id}: ground_truth must carry nonempty {key!r} "
+            f"for bench {task.bench.value!r}"
+        )
+    return set(ids)
 
 
 def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
-    truth = sorted(set(task.ground_truth.get(_TRUTH_KEYS[task.bench], [])))
+    truth = sorted(_truth_ids(task))
     drop_every, hallucinate = _SIMULATED_BEHAVIOR[arm]
     kept = {
         item for index, item in enumerate(truth, start=1) if index % drop_every != 0
@@ -399,7 +436,7 @@ def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
 
 
 def _score_task(task: BenchTask, answer: set[str]) -> float:
-    truth = set(task.ground_truth.get(_TRUTH_KEYS[task.bench], []))
+    truth = _truth_ids(task)
     if task.bench is Bench.HANDOFF:
         return float(score_handoff(truth, answer)["f1"])
     if task.bench is Bench.EVIDENCE:
