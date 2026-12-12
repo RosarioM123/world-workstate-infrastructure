@@ -116,10 +116,13 @@ def test_challenge_reaches_decision_and_assumption_without_claim(world):
     ],
 )
 def test_dead_claim_is_not_decision_support(world, claim_kwargs):
+    claims = [Claim("c", id="C1", evidence_ids=["E1"], **claim_kwargs)]
+    if claim_kwargs.get("status") == "superseded":
+        claims.append(Claim("c2", id="C2", supersedes="C1", evidence_ids=["E1"]))
     state = AgentState(
         objective="o",
         evidence=[Evidence("x", id="E1")],
-        claims=[Claim("c", id="C1", evidence_ids=["E1"], **claim_kwargs)],
+        claims=claims,
         decisions=[Decision("d", id="D1", claim_ids=["C1"])],
     )
     save_state(world, state)

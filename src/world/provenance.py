@@ -243,8 +243,9 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
     """Evidence items contradicted on a claim they bear on.
 
     Maps each challenged evidence id to ``(challenger id, claim
-    id)``: an item is challenged when a claim citing it also cites
-    an item whose stance is ``"contradicts"``. Deterministic and
+    id)``: an item is challenged when a contradicts-stance item
+    names it in ``challenges``, or when a claim citing it also
+    cites an item whose stance is ``"contradicts"``. Deterministic and
     purely structural: it reads the recorded stances, it does not
     judge which side is right.
     """
@@ -262,6 +263,12 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
             item = by_id.get(eid)
             if item is not None and item.stance != "contradicts":
                 challenged.setdefault(eid, (contradictors[0], claim.id))
+    for item in state.evidence:
+        # Explicit target recorded by challenge_evidence: reaches
+        # decisions and assumptions citing the item directly, with
+        # no claim linking the pair. Claim id slot names the route.
+        if item.challenges and item.id and item.challenges in by_id:
+            challenged.setdefault(item.challenges, (item.id, "direct challenge"))
     return challenged
 
 
@@ -284,17 +291,30 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     skip them.
     """
     claims_by_id = {c.id: c for c in state.claims if c.id}
+    # Only live claims carry support: a retracted, superseded, or
+    # refuted claim is history, and resting a decision on it alone
+    # used to read as supported.
+    live_claims = [
+        claims_by_id[cid]
+        for cid in decision.claim_ids
+        if cid in claims_by_id
+        and claims_by_id[cid].status in ("asserted", "contested")
+        and claims_by_id[cid].verification != "refuted"
+    ]
     cited: list[str] = list(decision.evidence_ids)
-    for cid in decision.claim_ids:
-        claim = claims_by_id.get(cid)
-        if claim is not None:
-            cited.extend(claim.evidence_ids)
+    for claim in live_claims:
+        cited.extend(claim.evidence_ids)
     if not cited:
+        if decision.claim_ids and not live_claims and not decision.evidence_ids:
+            return (
+                "no_evidence",
+                "decision rests only on retracted, superseded, or refuted claims",
+            )
         return "no_evidence", "accepted decision cites no evidence"
-    evidence_ids = {e.id for e in state.evidence if e.id}
+    evidence_by_id = {e.id: e for e in state.evidence if e.id}
     missing: list[str] = []
     for eid in cited:
-        if eid not in evidence_ids and eid not in missing:
+        if eid not in evidence_by_id and eid not in missing:
             missing.append(eid)
     if missing:
         return (
@@ -318,12 +338,21 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
         for a in state.assumptions
         if a.status == "invalidated" and a.validated_by
     }
-    weakened = [eid for eid in decision.evidence_ids if eid in invalidated]
+    weakened = [eid for eid in dict.fromkeys(cited) if eid in invalidated]
     if weakened:
         return (
             "weakened_by_invalidated_assumption",
             "cited evidence validated an assumption now invalidated: "
             + ", ".join(weakened),
+        )
+    supporting = [
+        eid for eid in cited if evidence_by_id[eid].stance == "supports"
+    ]
+    if not supporting:
+        return (
+            "no_evidence",
+            "cited evidence does not support the decision "
+            "(contradicts or context stance only)",
         )
     return "supported", "backed by evidence present in the current state"
 
@@ -358,17 +387,31 @@ def explain_decision(
     if introduced is None:
         raise KeyError(f"no provenance for decision id {decision_id!r}")
     by_id = {e.id: e for e in state.evidence if e.id}
-    evidence = [
-        {
-            "id": e.id,
-            "claim": e.claim,
-            "source": e.source,
-            "kind": e.kind,
-            "classification": classify_evidence(e),
-        }
-        for eid in decision.evidence_ids
-        if (e := by_id.get(eid)) is not None
+    claims_by_id = {c.id: c for c in state.claims if c.id}
+    evidence: list[dict[str, Any]] = []
+    seen_evidence: set[str] = set()
+    cited_via: list[tuple[str, str | None]] = [
+        (eid, None) for eid in decision.evidence_ids
     ]
+    for cid in decision.claim_ids:
+        claim = claims_by_id.get(cid)
+        if claim is not None:
+            cited_via.extend((eid, cid) for eid in claim.evidence_ids)
+    for eid, via_claim_id in cited_via:
+        e = by_id.get(eid)
+        if e is None or eid in seen_evidence:
+            continue
+        seen_evidence.add(eid)
+        evidence.append(
+            {
+                "id": e.id,
+                "claim": e.claim,
+                "source": e.source,
+                "kind": e.kind,
+                "classification": classify_evidence(e),
+                "via_claim_id": via_claim_id,
+            }
+        )
     predecessors: list[str] = []
     cur = decision.supersedes
     seen: set[str] = set()
@@ -455,17 +498,23 @@ def evidence_for_assumption(
 def decisions_for_evidence(
     world: World | str, evidence_id: str, *, version: int | None = None
 ) -> list[dict[str, Any]]:
-    """Which decisions cite this evidence item, at ``version``.
+    """Which decisions rest on this evidence item, at ``version``.
 
-    The reverse index of ``Decision.evidence_ids``: every decision
-    in the state at that version whose evidence links include the
-    id, in listed order. An empty list means nothing depends on it.
+    Direct citations plus claim-mediated ones: a decision resting
+    on a claim that cites the item depends on it just as surely,
+    and the direct-only index used to report that nothing did.
+    Decisions are returned in listed order, each once.
     """
     _require_str_arg(evidence_id, "evidence_id")
     _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
-    return [d.to_dict() for d in state.decisions if evidence_id in d.evidence_ids]
+    claim_ids = {c.id for c in state.claims if evidence_id in c.evidence_ids}
+    return [
+        d.to_dict()
+        for d in state.decisions
+        if evidence_id in d.evidence_ids or claim_ids & set(d.claim_ids)
+    ]
 
 
 def decisions_for_source(
@@ -483,10 +532,14 @@ def decisions_for_source(
     w = _coerce_world(world)
     state = load_state(w, version=version)
     linked = {e.id for e in state.evidence if e.id and e.source == source}
+    claim_ids = {
+        c.id for c in state.claims if linked & set(c.evidence_ids)
+    }
     return [
         d.to_dict()
         for d in state.decisions
         if any(eid in linked for eid in d.evidence_ids)
+        or claim_ids & set(d.claim_ids)
     ]
 
 
