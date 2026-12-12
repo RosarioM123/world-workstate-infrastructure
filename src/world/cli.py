@@ -6,10 +6,12 @@ import argparse
 import importlib
 import json
 import os
+import re
 import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 from . import __version__
@@ -55,7 +57,9 @@ def _is_world_db(path: Path) -> bool:
     counts as a world. Unreadable files are skipped, never fatal.
     """
     try:
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as cx:
+        # Quote the path: a storage dir containing "?" or "#" would
+        # otherwise be parsed as URI query/fragment and list breaks.
+        with closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)) as cx:
             row = cx.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'"
             ).fetchone()
@@ -377,8 +381,20 @@ def _diff_values(old: Any, new: Any, prefix: str, out: list[dict[str, Any]]) -> 
                 else:
                     children.append(("pair", old[i], new[i], path))
             stack.extend(reversed(children))
-        elif old != new:
+        elif not _canon_equal(old, new):
             out.append({"path": prefix, "change": "modified", "old": old, "new": new})
+
+
+def _canon_equal(a: Any, b: Any) -> bool:
+    """Canonical-JSON equality: 1, True, and 1.0 are distinct values."""
+    if a is b:
+        return True
+    try:
+        return json.dumps(
+            a, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ) == json.dumps(b, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return type(a) is type(b) and a == b
 
 
 def cmd_blame(args: argparse.Namespace) -> int:
@@ -465,6 +481,16 @@ def cmd_export(args: argparse.Namespace) -> int:
     there by design; see ``cmd_import``.
     """
     w = _world(args)
+    if args.file and args.file != "-":
+        target = Path(args.file).expanduser().resolve()
+        own = {w.path.resolve()}
+        own.update(
+            Path(str(w.path) + suffix).resolve() for suffix in ("-wal", "-shm")
+        )
+        if target in own:
+            raise ValueError(
+                f"refusing to export over the world's own database {target}"
+            )
     lines = [json.dumps({"type": "world", "name": w.name}, sort_keys=True)]
     lines += [json.dumps(w.proposal(r["seq"]), sort_keys=True) for r in w.history()]
     lines += [
@@ -516,6 +542,12 @@ def cmd_import(args: argparse.Namespace) -> int:
             for field in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
                 if field not in row:
                     raise ValueError(f"malformed field_key record: missing {field!r}")
+                if not isinstance(row[field], str):
+                    raise ValueError(
+                        f"malformed field_key record: {field!r} must be a string"
+                    )
+            if row.get("seq") is not None and type(row.get("seq")) is not int:
+                raise ValueError("malformed field_key record: 'seq' must be an integer")
             key_records.append(
                 {
                     "key_id": row["key_id"],
@@ -530,6 +562,27 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise ValueError(f"unknown export line type {line_type!r}")
         else:
             rows.append(row)
+    # Validate committed rows up front so a malformed row aborts
+    # before anything is imported, with a clean error instead of a
+    # KeyError traceback or a silently stringified note.
+    for row in rows:
+        if row.get("status") != "COMMITTED":
+            continue
+        if "state" not in row:
+            raise ValueError(
+                f"malformed export row seq {row.get('seq')}: missing 'state'"
+            )
+        if not isinstance(row["state"], dict):
+            raise ValueError(
+                f"malformed export row seq {row.get('seq')}: "
+                "'state' must be an object"
+            )
+        for name in ("note", "actor"):
+            if row.get(name) is not None and not isinstance(row.get(name), str):
+                raise ValueError(
+                    f"malformed export row seq {row.get('seq')}: "
+                    f"{name!r} must be a string"
+                )
     imported = skipped = 0
     envelopes: list[tuple[str, str]] = []
     key_id_to_new_seq: dict[str, int] = {}
@@ -662,10 +715,24 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+_STRICT_INT_RE = re.compile(r"[+-]?[0-9]+")
+
+
+def _strict_int(text: str) -> int:
+    """Parse an integer strictly: no underscores, whitespace, or Unicode digits.
+
+    ``int()`` accepts "8_0", " 80 ", and non-ASCII digits, so a
+    mistyped flag silently became a different number.
+    """
+    if _STRICT_INT_RE.fullmatch(text) is None:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}")
+    return int(text)
+
+
 def _port_number(text: str) -> int:
     try:
-        value = int(text)
-    except ValueError:
+        value = _strict_int(text)
+    except argparse.ArgumentTypeError:
         raise argparse.ArgumentTypeError(f"invalid port number: {text!r}") from None
     if not 1 <= value <= 65535:
         raise argparse.ArgumentTypeError(
@@ -675,20 +742,14 @@ def _port_number(text: str) -> int:
 
 
 def _non_negative_int(text: str) -> int:
-    try:
-        value = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from None
+    value = _strict_int(text)
     if value < 0:
         raise argparse.ArgumentTypeError(f"value must be >= 0, got {value}")
     return value
 
 
 def _positive_int(text: str) -> int:
-    try:
-        value = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from None
+    value = _strict_int(text)
     if value < 1:
         raise argparse.ArgumentTypeError(f"value must be >= 1, got {value}")
     return value
@@ -724,7 +785,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--file", required=True)
     s.add_argument("--actor", default=None)
     s.add_argument("--note", default="")
-    s.add_argument("--expected-version", type=int, default=None)
+    s.add_argument("--expected-version", type=_strict_int, default=None)
     s.add_argument("--idempotency-key", default=None)
     s.set_defaults(func=cmd_update)
 
@@ -735,7 +796,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--file", required=True, help="JSONL file, '-' for stdin")
     s.add_argument("--actor", default=None)
     s.add_argument("--note", default="")
-    s.add_argument("--expected-version", type=int, default=None)
+    s.add_argument("--expected-version", type=_strict_int, default=None)
     s.add_argument(
         "--idempotency-key",
         action="append",
@@ -746,7 +807,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("state", help="print the document as JSON")
     s.add_argument("name")
-    s.add_argument("--version", type=int, default=None)
+    s.add_argument("--version", type=_strict_int, default=None)
     s.add_argument("--checkpoint", default=None)
     s.set_defaults(func=cmd_state)
 
@@ -764,18 +825,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("cp_name")
     s.add_argument("--actor", default=None)
     s.add_argument("--note", default=None)
-    s.add_argument("--expected-version", type=int, default=None)
+    s.add_argument("--expected-version", type=_strict_int, default=None)
     s.add_argument("--idempotency-key", default=None)
     s.set_defaults(func=cmd_resume)
 
     s = sub.add_parser("history", help="print the verdict log as JSON")
     s.add_argument("name")
-    s.add_argument("--limit", type=int, default=None)
+    s.add_argument("--limit", type=_strict_int, default=None)
     s.set_defaults(func=cmd_history)
 
     s = sub.add_parser("proposal", help="print one proposal row as JSON (any status)")
     s.add_argument("name")
-    s.add_argument("seq", type=int)
+    s.add_argument("seq", type=_strict_int)
     s.set_defaults(func=cmd_proposal)
 
     s = sub.add_parser("checkpoints", help="list checkpoints as JSON")
@@ -788,8 +849,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("diff", help="diff two versions as JSON")
     s.add_argument("name")
-    s.add_argument("--from", dest="from_version", type=int, required=True)
-    s.add_argument("--to", dest="to_version", type=int, default=None)
+    s.add_argument("--from", dest="from_version", type=_strict_int, required=True)
+    s.add_argument("--to", dest="to_version", type=_strict_int, default=None)
     s.set_defaults(func=cmd_diff)
 
     s = sub.add_parser("blame", help="show who last changed a field as JSON")
@@ -798,7 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--version",
         dest="version",
-        type=int,
+        type=_strict_int,
         default=None,
         help="blame as of this committed version (default: latest)",
     )

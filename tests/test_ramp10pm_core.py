@@ -224,10 +224,8 @@ def test_unicode_digit_paths(tmp_path):
     w.update({"items": [{"secret": "x"}], "²": 1})
     assert w.blame("items.²") is None
     assert w.blame("items." + "9" * 5000) is None
-    state, records = w.encrypt_fields(
-        MASTER, {"items": [{"secret": "x"}]}, ["items.².secret"]
-    )
-    assert records == []
+    with pytest.raises(ValueError, match="index"):
+        w.encrypt_fields(MASTER, {"items": [{"secret": "x"}]}, ["items.².secret"])
 
 
 # 5 surrogates
