@@ -135,7 +135,10 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
         add(("evidence", a.validated_by), ("assumption", a.id))
     for task in state.tasks:
         # serves names claims, decisions, and assumptions; the
-        # section is resolved by which section actually holds the id.
+        # section is resolved by which section actually holds the
+        # id. validate_state rejects a served id held by more than
+        # one section as ambiguous; on an unvalidated state, link
+        # every holder rather than silently resolving to the first.
         for served in task.serves:
             for section, items in (
                 ("claim", state.claims),
@@ -144,7 +147,6 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
             ):
                 if any(item.id == served for item in items):
                     add((section, served), ("task", task.id))
-                    break
         for dep in task.depends_on:
             add(("task", dep), ("task", task.id))
         add(("task", task.parent_id), ("task", task.id))
@@ -189,7 +191,7 @@ def impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[An
     """
     _require_state(state)
     _require_str(evidence_id, "evidence_id")
-    if not any(e.id == evidence_id for e in state.evidence):
+    if not evidence_id or not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in this state")
     return _impact_from(state, ("evidence", evidence_id))
 
@@ -204,7 +206,7 @@ def impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]:
     """
     _require_state(state)
     _require_str(claim_id, "claim_id")
-    if not any(c.id == claim_id for c in state.claims):
+    if not claim_id or not any(c.id == claim_id for c in state.claims):
         raise KeyError(f"no claim with id {claim_id!r} in this state")
     return _impact_from(state, ("claim", claim_id))
 
@@ -219,7 +221,7 @@ def impact_of_source(state: AgentState, source_id: str) -> dict[str, list[Any]]:
     """
     _require_state(state)
     _require_str(source_id, "source_id")
-    if not any(s.id == source_id for s in state.sources):
+    if not source_id or not any(s.id == source_id for s in state.sources):
         raise KeyError(f"no source with id {source_id!r} in this state")
     return _impact_from(state, ("source", source_id))
 
@@ -266,8 +268,13 @@ def challenge_evidence(
         raise TypeError(
             f"challenge must be an Evidence, got {type(challenge).__name__}"
         )
-    if not any(e.id == evidence_id for e in state.evidence):
+    if not evidence_id or not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in this state")
+    if challenge.challenges is not None and challenge.challenges != evidence_id:
+        raise ValueError(
+            f"challenge already names {challenge.challenges!r} as its "
+            f"target, not {evidence_id!r}: refusing to silently retarget it"
+        )
     if challenge.stance != "contradicts":
         raise ValueError(
             f"a challenge must contradict, got stance {challenge.stance!r}"
@@ -278,7 +285,11 @@ def challenge_evidence(
         raise ValueError(f"duplicate evidence id {challenge.id!r}")
 
     out = deepcopy(state)
-    affected_claim_ids = {c.id for c in out.claims if evidence_id in c.evidence_ids}
+    affected_claim_ids = {
+        c.id
+        for c in out.claims
+        if evidence_id in c.evidence_ids and c.status in ("asserted", "contested")
+    }
     recorded = deepcopy(challenge)
     # Record the target on the challenge itself: when no claim
     # links the two items (a decision or assumption cites the
