@@ -45,8 +45,10 @@ def _validate_receipt(receipt: Any) -> str:
     key = receipt.get("idempotency_key")
     if not isinstance(key, str) or isinstance(key, bool):
         raise TypeError("receipt idempotency_key must be a string")
-    if not key:
-        raise ValueError("receipt idempotency_key must not be empty")
+    if not key.strip() or key != key.strip():
+        raise ValueError(
+            "receipt idempotency_key must not be empty or padded with whitespace"
+        )
     _require_strict_json(receipt)
     return key
 
@@ -95,7 +97,36 @@ def _canonical(receipt: dict[str, Any]) -> str:
     Canonical JSON keeps those distinct, matching what SQLite
     actually stores.
     """
-    return json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    parts: list[str] = []
+    stack: list[tuple[str, Any]] = [("value", receipt)]
+    while stack:
+        kind, node = stack.pop()
+        if kind == "text":
+            parts.append(node)
+        elif isinstance(node, dict):
+            items = sorted(node.items())
+            stack.append(("text", "}"))
+            for index in range(len(items) - 1, -1, -1):
+                key, item = items[index]
+                if index < len(items) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", item))
+                stack.append(("text", json.dumps(key) + ":"))
+            stack.append(("text", "{"))
+        elif isinstance(node, list):
+            stack.append(("text", "]"))
+            for index in range(len(node) - 1, -1, -1):
+                if index < len(node) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", node[index]))
+            stack.append(("text", "["))
+        else:
+            parts.append(json.dumps(node, allow_nan=False))
+    return "".join(parts)
+
+
+def _reject_json_constant(name: str) -> Any:
+    raise ValueError(f"non-JSON constant {name} in stored receipt")
 
 
 def _validate_prune_timestamp(timestamp: Any) -> float:
@@ -109,6 +140,10 @@ def _validate_prune_timestamp(timestamp: Any) -> float:
 def _validate_lookup_key(idempotency_key: Any) -> str:
     if not isinstance(idempotency_key, str):
         raise TypeError("idempotency_key must be a string")
+    if not idempotency_key.strip() or idempotency_key != idempotency_key.strip():
+        raise ValueError(
+            "idempotency_key must not be empty or padded with whitespace"
+        )
     return idempotency_key
 
 
@@ -205,6 +240,23 @@ class SqliteReceiptStore:
             "recorded_at REAL NOT NULL)"
         )
         self._conn.commit()
+        # An incompatible pre-existing table makes CREATE a no-op
+        # and every later operation fail late and confusingly.
+        # Validate the schema now, at open.
+        columns = self._conn.execute("PRAGMA table_info(receipts)").fetchall()
+        shape = [(row[1], row[2].upper(), row[5]) for row in columns]
+        expected = [
+            ("idempotency_key", "TEXT", 1),
+            ("receipt_json", "TEXT", 0),
+            ("recorded_at", "REAL", 0),
+        ]
+        if shape != expected:
+            self._conn.close()
+            self._closed = True
+            raise ValueError(
+                f"incompatible receipts table schema {shape!r}; "
+                f"expected {expected!r}"
+            )
 
     def _require_open(self) -> None:
         if self._closed:
@@ -225,7 +277,13 @@ class SqliteReceiptStore:
                 self._conn.commit()
             except sqlite3.IntegrityError:
                 self._conn.rollback()
-                existing = self.get(key)
+                try:
+                    existing = self.get(key)
+                except ValueError as exc:
+                    raise ReceiptConflictError(
+                        f"existing receipt row for idempotency key {key!r} "
+                        "is corrupt; original preserved"
+                    ) from exc
                 if existing is None or _canonical(existing) != body:
                     raise ReceiptConflictError(
                         f"conflicting receipt for idempotency key {key!r}; "
@@ -242,7 +300,39 @@ class SqliteReceiptStore:
                 "SELECT receipt_json FROM receipts WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
-        return json.loads(row[0]) if row else None
+        if row is None:
+            return None
+        raw = row[0]
+        if not isinstance(raw, str):
+            raise ValueError(
+                f"corrupt receipt row for key {idempotency_key!r}: not text"
+            )
+        try:
+            parsed = json.loads(
+                raw,
+                parse_constant=_reject_json_constant,
+            )
+        except (ValueError, RecursionError) as exc:
+            raise ValueError(
+                f"corrupt receipt row for key {idempotency_key!r}: {exc}"
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise ValueError(
+                f"corrupt receipt row for key {idempotency_key!r}: "
+                "receipt is not a mapping"
+            )
+        try:
+            embedded_key = _validate_receipt(parsed)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"corrupt receipt row for key {idempotency_key!r}: {exc}"
+            ) from exc
+        if embedded_key != idempotency_key:
+            raise ValueError(
+                f"corrupt receipt row for key {idempotency_key!r}: "
+                f"embedded idempotency_key is {embedded_key!r}"
+            )
+        return parsed
 
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
         return self.get(idempotency_key)

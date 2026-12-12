@@ -29,6 +29,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import secrets
 
 NONCE_BYTES = 16
@@ -181,9 +182,99 @@ def key_fingerprint(key: bytes) -> str:
     return hashlib.sha256(_require_key(key, "key")).hexdigest()[:16]
 
 
+def _require_strict_json(value) -> None:
+    """Strict JSON only, iteratively.
+
+    ``json.dumps`` coerces int/bool keys to strings, tuples to
+    lists, and emits NaN/Infinity as non-JSON tokens, so two
+    different values could encrypt to identical plaintext bytes
+    and decrypt to a third value. Reject instead of coercing.
+    """
+    seen: set[int] = set()
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                raise ValueError("value must not contain cycles or shared nodes")
+            seen.add(id(node))
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if not isinstance(key, str):
+                    raise TypeError(
+                        f"value keys must be strings, got {type(key).__name__}"
+                    )
+                stack.append(item)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, bool) or node is None:
+            pass
+        elif type(node) is int or type(node) is str:
+            pass
+        elif type(node) is float:
+            if not math.isfinite(node):
+                raise ValueError("value numbers must be finite")
+        else:
+            raise TypeError(
+                f"value must be strict JSON, got {type(node).__name__}"
+            )
+
+
 def encode_value(value) -> bytes:
-    return json.dumps(value, sort_keys=True).encode("utf-8")
+    _require_strict_json(value)
+    # Iterative encoding, byte-identical to
+    # json.dumps(value, sort_keys=True) for strict JSON, so deep
+    # values do not die with RecursionError.
+    parts: list[str] = []
+    stack: list[tuple[str, object]] = [("value", value)]
+    while stack:
+        kind, node = stack.pop()
+        if kind == "text":
+            parts.append(node)  # type: ignore[arg-type]
+        elif isinstance(node, dict):
+            items = sorted(node.items())
+            stack.append(("text", "}"))
+            for index in range(len(items) - 1, -1, -1):
+                key, item = items[index]
+                if index < len(items) - 1:
+                    stack.append(("text", ", "))
+                stack.append(("value", item))
+                stack.append(("text", json.dumps(key) + ": "))
+            stack.append(("text", "{"))
+        elif isinstance(node, list):
+            stack.append(("text", "]"))
+            for index in range(len(node) - 1, -1, -1):
+                if index < len(node) - 1:
+                    stack.append(("text", ", "))
+                stack.append(("value", node[index]))
+            stack.append(("text", "["))
+        else:
+            parts.append(json.dumps(node, allow_nan=False))
+    return "".join(parts).encode("utf-8")
 
 
 def decode_value(raw: bytes):
-    return json.loads(raw.decode("utf-8"))
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        raise TypeError(f"raw must be bytes, got {type(raw).__name__}")
+
+    def reject_constant(name: str):
+        raise ValueError(f"non-JSON constant {name} in encoded value")
+
+    def reject_duplicates(pairs):
+        out = {}
+        for key, item in pairs:
+            if key in out:
+                raise ValueError(f"duplicate key {key!r} in encoded value")
+            out[key] = item
+        return out
+
+    try:
+        value = json.loads(
+            bytes(raw).decode("utf-8"),
+            parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicates,
+        )
+    except RecursionError as exc:
+        raise ValueError("encoded value is nested too deeply") from exc
+    _require_strict_json(value)
+    return value
