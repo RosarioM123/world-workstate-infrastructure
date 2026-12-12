@@ -340,3 +340,23 @@ def test_receipt_conflict_is_type_strict_sqlite(tmp_path, other):
         assert store.record({"idempotency_key": "k", "amt": 1})["amt"] == 1
     finally:
         store.close()
+
+
+def test_saga_reports_compensated_when_compensation_commits(world):
+    _saga(world)
+    authorize(world, "a", actor="bob")
+    key = begin_execution(world, "a", actor="carol")
+    record_observation(world, "a", {"idempotency_key": key, "ok": True}, actor="carol")
+    verify(world, "a", lambda r, p: True, actor="vera")
+    commit(world, "a", actor="carol")
+    abort(world, "b", actor="bob")
+    created = begin_compensation(world, "s1", actor="alice")
+    assert saga_status(world, "s1")["overall"] == "compensating"
+    authorize(world, created[0], actor="bob")
+    ckey = begin_execution(world, created[0], actor="carol")
+    record_observation(
+        world, created[0], {"idempotency_key": ckey, "ok": True}, actor="carol"
+    )
+    verify(world, created[0], lambda r, p: True, actor="vera")
+    commit(world, created[0], actor="carol")
+    assert saga_status(world, "s1")["overall"] == "compensated"
