@@ -29,6 +29,8 @@ dicts/strings; WORLD rejects anything else at write time.
 
 from __future__ import annotations
 
+import json
+import math
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -40,6 +42,57 @@ __all__ = ["LangGraphCheckpointer", "LettaMemoryAdapter"]
 _CHECKPOINT_KEY = "langgraph_checkpoints"
 _BLOCK_KEY = "letta_memory_blocks"
 _MAX_WRITE_ATTEMPTS = 8
+
+
+def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
+    """Strict JSON dict copy: no tuples, non-string keys, or NaN.
+
+    Checkpoint payloads used to coerce silently on the way into
+    the ledger, so the stored checkpoint differed from the one
+    the caller handed over.
+    """
+    if not isinstance(value, dict):
+        raise TypeError(f"{label} must be a dict")
+    seen: set[int] = set()
+    stack: list[Any] = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            if id(node) in seen:
+                raise ValueError(f"{label} must not contain cycles or shared nodes")
+            seen.add(id(node))
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if not isinstance(key, str):
+                    raise TypeError(f"{label} keys must be strings")
+                stack.append(item)
+        elif isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, (bool, int, str)) or node is None:
+            pass
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError(f"{label} numbers must be finite")
+        else:
+            raise TypeError(
+                f"{label} values must be JSON values, got {type(node).__name__}"
+            )
+    return json.loads(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    )
+
+
+def _canonical(value: Any) -> str:
+    """Type-strict identity: 1, True, and 1.0 are distinct."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _require_id(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be a string")
+    if not value:
+        raise ValueError(f"{label} must be nonempty")
+    return value
 
 
 def _coerce_world(world: World | str) -> World:
@@ -61,7 +114,7 @@ def _mutate_section(
         if not isinstance(section, dict):
             raise TypeError(f"document key {key!r} is not a mapping")
         new_section, result = change(_deepcopy_state(section))
-        if new_section == section:
+        if _canonical(new_section) == _canonical(section):
             # No-op mutation (deleting what is absent, importing
             # identical blocks): writing would add a ledger version
             # that records no change and misleads history readers.
@@ -106,17 +159,26 @@ class LangGraphCheckpointer:
             raise TypeError("checkpoint must be a dict")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be a dict or None")
-        if new_versions is not None and not isinstance(new_versions, dict):
-            raise TypeError("new_versions must be a dict or None")
-        stored = _deepcopy_state(checkpoint)
+        if new_versions is not None:
+            _strict_json_copy(new_versions, "new_versions")
+        # The parent is the checkpoint named in config, recorded
+        # at put time. Deriving it from list position rewired
+        # lineage whenever a branch was written after a sibling.
+        config_parent = config.get("configurable", {}).get("checkpoint_id")
+        if config_parent is not None:
+            _require_id(config_parent, "config checkpoint_id")
+        stored = _strict_json_copy(checkpoint, "checkpoint")
         raw_id = stored.get("id")
         if raw_id is not None and (not isinstance(raw_id, str) or not raw_id):
             raise TypeError("checkpoint id must be a nonempty string")
         checkpoint_id = raw_id or uuid.uuid4().hex
+        if config_parent is not None and config_parent == checkpoint_id:
+            raise ValueError("checkpoint cannot be its own parent")
         stored["id"] = checkpoint_id
         record = {
             "checkpoint": stored,
-            "metadata": _deepcopy_state(metadata or {}),
+            "metadata": _strict_json_copy(metadata or {}, "metadata"),
+            "parent_checkpoint_id": config_parent,
         }
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
@@ -128,8 +190,18 @@ class LangGraphCheckpointer:
                     # rewired parent lineage on an idempotent
                     # retry; identical content is a no-op the
                     # section guard turns into no ledger write.
+                    # Without a config parent, keep the recorded
+                    # parent rather than deriving a new one.
+                    if config_parent is None:
+                        record["parent_checkpoint_id"] = existing.get(
+                            "parent_checkpoint_id"
+                        )
                     records[index] = record
                     return section, None
+            if config_parent is None and records:
+                # No parent named: the previous tip is the parent,
+                # recorded now so later branches cannot rewire it.
+                record["parent_checkpoint_id"] = records[-1]["checkpoint"].get("id")
             records.append(record)
             return section, None
 
@@ -166,12 +238,16 @@ class LangGraphCheckpointer:
     ) -> dict[str, Any]:
         record = records[index]
         checkpoint_id = record["checkpoint"].get("id")
+        parent_id = record.get("parent_checkpoint_id")
+        if "parent_checkpoint_id" not in record and index > 0:
+            # Legacy record written before parents were recorded.
+            parent_id = records[index - 1]["checkpoint"].get("id")
         parent_config = None
-        if index > 0:
+        if parent_id is not None:
             parent_config = {
                 "configurable": {
                     "thread_id": thread_id,
-                    "checkpoint_id": records[index - 1]["checkpoint"].get("id"),
+                    "checkpoint_id": parent_id,
                 }
             }
         return {
@@ -205,6 +281,8 @@ class LangGraphCheckpointer:
         *,
         limit: int | None = None,
     ) -> Iterator[dict[str, Any]]:
+        # Validate eagerly: as a generator function, bad limits
+        # and configs used to surface only on first iteration.
         if limit is not None and (
             isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
         ):
@@ -214,16 +292,22 @@ class LangGraphCheckpointer:
             thread_ids = sorted(section) if isinstance(section, dict) else []
         else:
             thread_ids = [_thread_id(config)]
-        emitted = 0
-        for thread_id in thread_ids:
-            records = self._records(thread_id)
-            for index in range(len(records) - 1, -1, -1):
-                if limit is not None and emitted >= limit:
-                    return
-                yield self._tuple(thread_id, records, index)
-                emitted += 1
+
+        def generate() -> Iterator[dict[str, Any]]:
+            emitted = 0
+            for thread_id in thread_ids:
+                records = self._records(thread_id)
+                for index in range(len(records) - 1, -1, -1):
+                    if limit is not None and emitted >= limit:
+                        return
+                    yield self._tuple(thread_id, records, index)
+                    emitted += 1
+
+        return generate()
 
     def delete_thread(self, thread_id: str) -> None:
+        _require_id(thread_id, "thread_id")
+
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             section.pop(thread_id, None)
             return section, None
@@ -296,6 +380,8 @@ class LettaMemoryAdapter:
         return [dict(section[label]) for label in sorted(section)]
 
     def delete_block(self, label: str) -> None:
+        _require_id(label, "block label")
+
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             section.pop(label, None)
             return section, None
@@ -313,18 +399,34 @@ class LettaMemoryAdapter:
         for block in blocks:
             if not isinstance(block, dict):
                 raise TypeError("each block must be a dict")
+        for block in blocks:
+            unknown = set(block) - {"label", "value", "limit"}
+            if unknown:
+                raise ValueError(f"block record has unknown keys {sorted(unknown)}")
+        # A missing limit preserves the existing block's limit
+        # instead of overwriting it with None; an explicit limit
+        # (including None) replaces it.
         validated = [
-            self._validate_block(
-                block.get("label"), block.get("value"), block.get("limit")
+            (
+                self._validate_block(
+                    block.get("label"), block.get("value"), block.get("limit")
+                ),
+                "limit" in block,
             )
             for block in blocks
         ]
-        labels = [block["label"] for block in validated]
+        labels = [block["label"] for block, _ in validated]
         if len(set(labels)) != len(labels):
             raise ValueError("import contains duplicate block labels")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
-            for block in validated:
+            for block, limit_present in validated:
+                if not limit_present:
+                    existing = section.get(block["label"])
+                    if isinstance(existing, dict) and existing.get("limit") is not None:
+                        block = self._validate_block(
+                            block["label"], block["value"], existing["limit"]
+                        )
                 section[block["label"]] = block
             return section, None
 
