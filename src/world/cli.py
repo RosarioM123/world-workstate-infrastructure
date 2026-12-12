@@ -491,6 +491,41 @@ def cmd_export(args: argparse.Namespace) -> int:
             raise ValueError(
                 f"refusing to export over the world's own database {target}"
             )
+        # The path check alone missed two destructive targets: any
+        # other world's .db file (exporting over it destroys that
+        # world), and a hardlink to a database file under an
+        # innocent name (same inode, different path). Refuse any
+        # existing world database, any .db target inside the
+        # storage dir, and any file sharing an inode with a world
+        # database or its wal/shm sidecars.
+        storage = w.path.parent.resolve()
+        if target.suffix == ".db" and target.parent == storage:
+            raise ValueError(
+                f"refusing to export over a database file in the "
+                f"storage dir {target}"
+            )
+        if target.exists():
+            if target.suffix == ".db" and _is_world_db(target):
+                raise ValueError(
+                    f"refusing to export over a world database {target}"
+                )
+            protected = list(own)
+            for db in storage.glob("*.db"):
+                if _is_world_db(db):
+                    protected.append(db.resolve())
+                    protected.extend(
+                        Path(str(db) + suffix).resolve()
+                        for suffix in ("-wal", "-shm")
+                    )
+            for candidate in protected:
+                try:
+                    if candidate.exists() and os.path.samefile(target, candidate):
+                        raise ValueError(
+                            "refusing to export over a file linked to "
+                            f"a world database {target}"
+                        )
+                except OSError:
+                    continue
     lines = [json.dumps({"type": "world", "name": w.name}, sort_keys=True)]
     lines += [json.dumps(w.proposal(r["seq"]), sort_keys=True) for r in w.history()]
     lines += [
@@ -522,7 +557,6 @@ def cmd_import(args: argparse.Namespace) -> int:
     key export, or the field was redacted in the source), and an
     import into a differently named world.
     """
-    w = _world(args)
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
     source_name: str | None = None
     key_records: list[dict[str, Any]] = []
@@ -562,10 +596,35 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise ValueError(f"unknown export line type {line_type!r}")
         else:
             rows.append(row)
-    # Validate committed rows up front so a malformed row aborts
-    # before anything is imported, with a clean error instead of a
-    # KeyError traceback or a silently stringified note.
+    # Validate every row and key record up front so a malformed
+    # export aborts before anything is imported, with a clean error
+    # instead of a partial import that a retry then duplicates.
+    # Seq must be strictly increasing integers and status one of the
+    # two verdicts: out-of-order rows used to build a wrong timeline
+    # and a lowercase "committed" was silently counted as rejected.
+    previous_seq: int | None = None
     for row in rows:
+        seq = row.get("seq")
+        if type(seq) is not int:
+            raise ValueError(
+                f"malformed export row: 'seq' must be an integer, got {seq!r}"
+            )
+        if previous_seq is not None and seq <= previous_seq:
+            raise ValueError(
+                f"malformed export: seq {seq} does not follow "
+                f"{previous_seq}; rows must be in increasing seq order"
+            )
+        previous_seq = seq
+        if row.get("status") not in ("COMMITTED", "REJECTED"):
+            raise ValueError(
+                f"malformed export row seq {seq}: 'status' must be "
+                f"COMMITTED or REJECTED, got {row.get('status')!r}"
+            )
+        for name in ("note", "actor"):
+            if row.get(name) is not None and not isinstance(row.get(name), str):
+                raise ValueError(
+                    f"malformed export row seq {seq}: {name!r} must be a string"
+                )
         if row.get("status") != "COMMITTED":
             continue
         if "state" not in row:
@@ -576,12 +635,39 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise TypeError(
                 f"malformed export row seq {row.get('seq')}: 'state' must be an object"
             )
-        for name in ("note", "actor"):
-            if row.get(name) is not None and not isinstance(row.get(name), str):
+    # Field-key records get the same up-front treatment: an empty
+    # key_id, a surrogate string, or conflicting duplicates used to
+    # fail in store_field_keys only after versions were imported.
+    seen_keys: dict[str, dict[str, Any]] = {}
+    for record in key_records:
+        if not record["key_id"]:
+            raise ValueError("malformed field_key record: 'key_id' must not be empty")
+        for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
+            try:
+                record[name].encode("utf-8")
+            except UnicodeEncodeError:
                 raise ValueError(
-                    f"malformed export row seq {row.get('seq')}: "
-                    f"{name!r} must be a string"
-                )
+                    f"malformed field_key record: {name!r} must not "
+                    "contain lone surrogates"
+                ) from None
+        prior = seen_keys.get(record["key_id"])
+        if prior is not None and prior != record:
+            raise ValueError(
+                f"conflicting field_key records for key_id {record['key_id']!r}"
+            )
+        seen_keys[record["key_id"]] = record
+    w = _world(args)
+    existing_keys = {record["key_id"]: record for record in w.field_keys()}
+    for record in key_records:
+        existing = existing_keys.get(record["key_id"])
+        if existing is not None and any(
+            existing[name] != record[name]
+            for name in ("field", "wrapped_key", "key_fp", "created_at")
+        ):
+            raise ValueError(
+                f"field key {record['key_id']!r} already exists in this "
+                "world with different content; refusing to import"
+            )
     imported = skipped = 0
     envelopes: list[tuple[str, str]] = []
     key_id_to_new_seq: dict[str, int] = {}
