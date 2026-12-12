@@ -224,6 +224,7 @@ class Source:
         _require_content_hash(self.content_hash, "content_hash")
         _require_str_field(self.retrieved_by, "retrieved_by")
         _require_str_field(self.retrieved_at, "retrieved_at")
+        _parse_timestamp(self.retrieved_at, "retrieved_at")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -300,6 +301,7 @@ class Claim:
         _require_optional_str_field(self.supersedes, "supersedes")
         _require_str_field(self.asserted_by, "asserted_by")
         _require_str_field(self.asserted_at, "asserted_at")
+        _parse_timestamp(self.asserted_at, "asserted_at")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -695,6 +697,7 @@ class VerificationResult:
         _require_str_field(self.detail, "detail")
         _require_str_field(self.verified_by, "verified_by")
         _require_str_field(self.verified_at, "verified_at")
+        _parse_timestamp(self.verified_at, "verified_at")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -822,6 +825,62 @@ class AgentState:
         )
 
 
+def _require_roundtrip(state: AgentState) -> None:
+    """Reject post-construction mutation that would not reload.
+
+    Dataclass ``__post_init__`` checks run only at construction, so a
+    caller could mutate ``claim.status`` to a bogus value, replace a
+    section with ``None`` or a list of dicts, or turn ``evidence_ids``
+    into a bare string, and the old referential checks either passed
+    or crashed with a raw ``AttributeError``. ``save_state`` then
+    committed a snapshot ``load_state`` rejects. The gate is a full
+    roundtrip: section and entry types first (so ``to_dict`` cannot
+    crash raw on a mutated section), then ``from_dict(to_dict(...))``
+    must succeed, with any failure re-raised as a clean ``TypeError``
+    or ``ValueError``. Extra attributes set after construction are
+    rejected too: ``to_dict`` would silently drop them.
+    """
+    from dataclasses import fields as _fields
+
+    _require_str_field(state.objective, "objective")
+    sections = (
+        ("decisions", state.decisions, Decision),
+        ("evidence", state.evidence, Evidence),
+        ("assumptions", state.assumptions, Assumption),
+        ("tasks", state.tasks, Task),
+        ("sources", state.sources, Source),
+        ("claims", state.claims, Claim),
+        ("artifacts", state.artifacts, Artifact),
+        ("verifications", state.verifications, VerificationResult),
+    )
+    for name, value, item_type in sections:
+        _require_section(value, name, item_type)
+        allowed = {f.name for f in _fields(item_type)}
+        for entry in value:
+            extra = sorted(set(vars(entry)) - allowed)
+            if extra:
+                raise ValueError(
+                    f"{name} entry has unknown fields {extra}: "
+                    "they would be dropped on save"
+                )
+    _require_str_list(state.open_questions, "open_questions")
+    _require_str_list(state.next_actions, "next_actions")
+    state_extra = sorted(set(vars(state)) - {f.name for f in _fields(AgentState)})
+    if state_extra:
+        raise ValueError(
+            f"handoff state has unknown fields {state_extra}: "
+            "they would be dropped on save"
+        )
+    try:
+        AgentState.from_dict(state.to_dict())
+    except (ValueError, TypeError):
+        raise
+    except Exception as exc:  # AttributeError, RecursionError, KeyError...
+        raise TypeError(
+            f"state does not roundtrip through its stored form: {exc}"
+        ) from None
+
+
 def validate_state(state: AgentState) -> None:
     """Check the revision graph's referential integrity.
 
@@ -852,10 +911,28 @@ def validate_state(state: AgentState) -> None:
       to a task in the same state, is not the task itself, and parent
       chains have no cycles; every ``depends_on`` entry resolves, is
       not the task itself, and the dependency graph has no cycles;
-      every ``serves`` entry resolves to a decision or assumption id.
+      every ``serves`` entry resolves to a decision, assumption, or
+      claim id, and unambiguously: a served id present in more than
+      one of those sections is rejected, because the link cannot say
+      which entity the task serves;
+    - an evidence item's ``challenges`` target, when set, names a
+      different existing evidence id;
+    - a successor (``supersedes`` set) carries its own id, so the
+      superseded entity's successor is addressable;
+    - a claim marked ``"verified"`` is ``"asserted"`` and cites at
+      least one supports-stance evidence item: a verified retracted,
+      contested, or unsupported claim is a contradiction on the
+      record. (A contradicting item alongside support does not by
+      itself invalidate the mark; challenge flows move such claims
+      to ``"disputed"`` when the challenge is recorded.)
+
+    Before all of these, the state must roundtrip through its stored
+    form (see :func:`_require_roundtrip`), so post-construction
+    mutation cannot commit a snapshot that would not reload.
     """
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    _require_roundtrip(state)
     decision_ids: set[str] = set()
     for d in state.decisions:
         if d.id:
@@ -914,6 +991,11 @@ def validate_state(state: AgentState) -> None:
                     f"decision {d.id or d.text!r} references unknown claim id {cid!r}"
                 )
         if d.supersedes is not None:
+            if not d.id:
+                raise ValueError(
+                    f"decision {d.text!r} supersedes {d.supersedes!r} but has "
+                    "no id: a successor must be addressable"
+                )
             if d.supersedes == d.id and d.id:
                 raise ValueError(f"decision {d.id!r} supersedes itself")
             target = by_id.get(d.supersedes)
@@ -954,6 +1036,37 @@ def validate_state(state: AgentState) -> None:
                 f"evidence {e.id or e.claim!r} references unknown "
                 f"source id {e.source_id!r}"
             )
+        if e.challenges is not None:
+            if not e.challenges:
+                raise ValueError(
+                    f"evidence {e.id or e.claim!r} challenges an empty id"
+                )
+            if e.id and e.challenges == e.id:
+                raise ValueError(f"evidence {e.id!r} challenges itself")
+            if e.challenges not in evidence_ids:
+                raise ValueError(
+                    f"evidence {e.id or e.claim!r} challenges unknown "
+                    f"evidence id {e.challenges!r}"
+                )
+    evidence_by_id = {e.id: e for e in state.evidence if e.id}
+    for c in state.claims:
+        if c.verification != "verified":
+            continue
+        if c.status != "asserted":
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but its "
+                f"status is {c.status!r}: only an asserted claim can "
+                "read as verified"
+            )
+        if not any(
+            (item := evidence_by_id.get(eid)) is not None
+            and item.stance == "supports"
+            for eid in c.evidence_ids
+        ):
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but cites "
+                "no supporting evidence"
+            )
 
     claims_by_id = {c.id: c for c in state.claims if c.id}
     claim_successors: dict[str, list[str]] = {}
@@ -964,6 +1077,11 @@ def validate_state(state: AgentState) -> None:
                     f"claim {c.id or c.text!r} references unknown evidence id {eid!r}"
                 )
         if c.supersedes is not None:
+            if not c.id:
+                raise ValueError(
+                    f"claim {c.text!r} supersedes {c.supersedes!r} but has "
+                    "no id: a successor must be addressable"
+                )
             if c.supersedes == c.id and c.id:
                 raise ValueError(f"claim {c.id!r} supersedes itself")
             if c.supersedes not in claims_by_id:
@@ -1023,6 +1141,21 @@ def validate_state(state: AgentState) -> None:
     servable_ids = decision_ids | assumption_ids | claim_ids
     for t in state.tasks:
         for served_id in t.serves:
+            holders = [
+                name
+                for name, ids in (
+                    ("decisions", decision_ids),
+                    ("assumptions", assumption_ids),
+                    ("claims", claim_ids),
+                )
+                if served_id in ids
+            ]
+            if len(holders) > 1:
+                raise ValueError(
+                    f"task {t.id or t.title!r} serves ambiguous id "
+                    f"{served_id!r}: it exists in {' and '.join(holders)}, "
+                    "so the link cannot say which entity it serves"
+                )
             if served_id not in servable_ids:
                 raise ValueError(
                     f"task {t.id or t.title!r} serves unknown decision "
