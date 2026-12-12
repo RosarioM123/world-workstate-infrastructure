@@ -18,10 +18,13 @@ A claim needs re-verification when it has no supporting evidence
 (only contradicting or context items, or none at all), when every
 supporting item is stale, or when its support's age is unknown.
 Stance matters: a fresh contradiction does not refresh stale
-support. Decisions citing stale evidence directly and assumptions
-validated by stale evidence trigger too; a claim-only scan used to
-miss both. Retracted and superseded claims are history and do not
-trigger. The trigger names the decisions resting on the claim, so
+support. Decisions trigger on their combined support (direct
+citations plus live claim citations), so fresh claim-mediated
+support covers a stale direct citation, and a decision resting
+only on a dead claim (retracted, superseded, or refuted) triggers
+instead of reading as covered by history. Assumptions validated
+by stale or challenged evidence trigger too. Retracted, superseded,
+and refuted claims are history and do not trigger on their own. The trigger names the decisions resting on the claim, so
 the blast radius is visible before anyone acts on the stale basis.
 This is a structural check on timestamps the author declared; it
 does not verify the evidence was true when observed.
@@ -43,6 +46,10 @@ def evidence_freshness(
     max_age_seconds: float | None = None,
 ) -> list[dict[str, Any]]:
     """Classify each evidence item fresh, stale, or unknown."""
+    if not isinstance(state, AgentState):
+        raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    if now is not None and not isinstance(now, datetime):
+        raise TypeError(f"now must be a datetime or None, got {type(now).__name__}")
     if max_age_seconds is not None:
         if isinstance(max_age_seconds, bool) or not isinstance(
             max_age_seconds, (int, float)
@@ -130,8 +137,11 @@ def reverification_triggers(
             return "supporting evidence age unknown", supporting, missing
         return None
 
+    triggered_claim_ids: set[str] = set()
     for claim in state.claims:
-        if claim.status in ("superseded", "retracted"):
+        if claim.status in ("superseded", "retracted") or (
+            claim.verification == "refuted"
+        ):
             continue
         verdict = assess(list(claim.evidence_ids))
         if verdict is None:
@@ -153,13 +163,32 @@ def reverification_triggers(
         if missing:
             trigger["missing_evidence_ids"] = missing
         triggers.append(trigger)
+        triggered_claim_ids.add(claim.id)
+    claims_by_id = {c.id: c for c in state.claims if c.id}
     for decision in state.decisions:
         if decision.status not in ("proposed", "accepted"):
             continue
-        if not decision.evidence_ids:
-            continue  # claim-mediated support triggers via the claim
-        verdict = assess(list(decision.evidence_ids))
+        live_claims = [
+            claims_by_id[cid]
+            for cid in decision.claim_ids
+            if cid in claims_by_id
+            and claims_by_id[cid].status in ("asserted", "contested")
+            and claims_by_id[cid].verification != "refuted"
+        ]
+        claim_cited = [eid for claim in live_claims for eid in claim.evidence_ids]
+        cited = list(decision.evidence_ids) + claim_cited
+        if not cited and not decision.claim_ids:
+            continue  # no recorded basis at all; support checks own that
+        verdict = assess(cited)
         if verdict is None:
+            continue
+        if not decision.evidence_ids and live_claims and all(
+            claim.id in triggered_claim_ids for claim in live_claims
+        ):
+            # The claim triggers already name this decision; a second
+            # decision trigger would only duplicate them. A decision
+            # whose claims are all dead reaches here with no claim
+            # trigger and does emit.
             continue
         reason, supporting, missing = verdict
         trigger = {
@@ -172,8 +201,24 @@ def reverification_triggers(
         if missing:
             trigger["missing_evidence_ids"] = missing
         triggers.append(trigger)
+    from .provenance import _challenged_evidence
+
+    challenged_map = _challenged_evidence(state)
     for assumption in state.assumptions:
         if assumption.status in ("invalidated",) or not assumption.validated_by:
+            continue
+        if assumption.validated_by in challenged_map:
+            challenger, _route = challenged_map[assumption.validated_by]
+            triggers.append(
+                {
+                    "subject_kind": "assumption",
+                    "subject_id": assumption.id,
+                    "reason": "validating evidence challenged",
+                    "evidence_ids": [assumption.validated_by],
+                    "challenged_by": challenger,
+                    "decision_ids": [],
+                }
+            )
             continue
         verdict = assess([assumption.validated_by])
         if verdict is None:
