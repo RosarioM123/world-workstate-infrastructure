@@ -208,7 +208,6 @@ class SqliteReceiptStore:
         self._conn.commit()
 
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
-        import json
         import sqlite3
 
         key = _validate_receipt(receipt)

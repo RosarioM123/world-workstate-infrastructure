@@ -292,7 +292,9 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     }
     if not any(status in _FAILED for status in statuses.values()):
         return {"plan": [], "uncompensatable": [], "blocked": []}
-    plan, uncompensatable, blocked = [], [], []
+    plan: list[dict[str, Any]] = []
+    uncompensatable: list[str] = []
+    blocked: list[str] = []
     for step in reversed(saga["steps"]):
         if statuses[step["tx_id"]] not in _COMPLETED:
             continue

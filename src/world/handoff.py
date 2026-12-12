@@ -184,7 +184,7 @@ def _check_record_keys(
     """
     from dataclasses import fields as _fields
 
-    allowed = {f.name for f in _fields(cls)}  # type: ignore[arg-type]
+    allowed = {f.name for f in _fields(cls)}
     unknown = sorted(set(data) - allowed)
     if unknown:
         raise ValueError(f"{label} record has unknown keys {unknown}")

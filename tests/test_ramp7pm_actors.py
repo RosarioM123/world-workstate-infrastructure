@@ -11,8 +11,8 @@ type-confused on malformed pins.
 import pytest
 
 from world import World, ed25519
-from world.adapters import LangGraphCheckpointer
 from world.actors import Actor, ActorRegistry, Role
+from world.adapters import LangGraphCheckpointer
 from world.benchmarks import Bench, BenchTask, run_simulated
 from world.signed_events import (
     GENESIS_PREV_HASH,

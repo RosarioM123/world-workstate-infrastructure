@@ -351,8 +351,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     if not supporting:
         return (
             "no_evidence",
-            "cited evidence does not support the decision "
-            "(contradicts or context stance only)",
+            "cited evidence does not support the decision (contradicts or context only)",
         )
     return "supported", "backed by evidence present in the current state"
 
