@@ -363,7 +363,7 @@ def run_simulated(
     """Run the scripted simulated agent over tasks for each arm.
 
     No model runs here. The report is labeled simulated, carries a
-    config fingerprint over task ids, benches, arms, and scripted
+    config fingerprint over full task content, arms, and scripted
     behavior so two reports are comparable only when fingerprints
     match, and exists to check the instrument end to end before
     any credentialed live run.
@@ -376,7 +376,22 @@ def run_simulated(
     if unknown:
         raise ValueError(f"unknown arms {unknown}; known arms are {list(ARMS)}")
     config = {
-        "tasks": [[task.task_id, task.bench.value] for task in tasks],
+        # Full task content, not just id and bench: two datasets
+        # sharing ids but differing in ground truth, prompt, or
+        # failure injection used to fingerprint identically, so
+        # incomparable reports read as comparable.
+        "tasks": [
+            {
+                "task_id": task.task_id,
+                "bench": task.bench.value,
+                "domain": task.domain,
+                "prompt": task.prompt,
+                "stages": list(task.stages),
+                "ground_truth": task.ground_truth,
+                "failure_injection": task.failure_injection,
+            }
+            for task in tasks
+        ],
         "arms": list(arms),
         "behavior": {arm: _SIMULATED_BEHAVIOR[arm] for arm in arms},
         "simulated": True,
