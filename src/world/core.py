@@ -473,12 +473,18 @@ def _resolve_encrypt_field(doc: Any, field: str) -> Any:
     cur = doc
     for i, part in enumerate(parts):
         if isinstance(cur, dict):
-            if part not in cur:
-                if ".".join(parts[i:]) in cur:
+            # Any literal dotted key covering more than one remaining
+            # part is a plaintext trap: {"a.b": {"c": secret}} for
+            # field "a.b.c" resolved as absent and returned the
+            # secret untouched, and a dotted key sitting beside the
+            # nested path left its value in plain sight. Both raise.
+            for j in range(i + 2, len(parts) + 1):
+                if ".".join(parts[i:j]) in cur:
                     raise ValueError(
                         f"field {field!r} matches a literal dotted key, "
                         "not a nested path; rename the key to encrypt it"
                     )
+            if part not in cur:
                 return _MISSING
             cur = cur[part]
         elif isinstance(cur, list):
@@ -493,6 +499,57 @@ def _resolve_encrypt_field(doc: Any, field: str) -> Any:
         else:
             return _MISSING
     return cur
+
+
+_ENVELOPE_KEYS = {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}
+
+
+def _envelope_shape_error(value: Any) -> str | None:
+    """Why a crypto-complete envelope dict is malformed, or None.
+
+    A full envelope (valid nonce/ct/tag) with extra keys used to be
+    skipped by encrypt_fields and then decrypted by replacing the
+    whole dict, silently dropping the extra keys; one without
+    key_id was skipped and later reported as redacted. Strict
+    shape: exactly the envelope keys, nonempty string key_id and
+    key_fp. Marker-only dicts are not full envelopes and stay
+    plaintext, as pinned.
+    """
+    if not _fieldcrypto.is_full_envelope(value):
+        return None
+    keys = set(value)
+    if keys != _ENVELOPE_KEYS:
+        return (
+            "malformed envelope: keys must be exactly "
+            f"{sorted(_ENVELOPE_KEYS)}, got {sorted(keys)}"
+        )
+    for name in ("key_id", "key_fp"):
+        if not isinstance(value[name], str) or not value[name]:
+            return f"malformed envelope: {name} must be a nonempty string"
+    return None
+
+
+def _envelopes_at_field(state: Any, field: str) -> list[dict[str, Any]]:
+    """Envelopes whose dotted path equals ``field``.
+
+    Walks literal keys, so an envelope stored under a dotted key
+    ({"a.b": envelope}) is found for field "a.b" where plain dot
+    resolution misses it; redaction used to report such a field
+    shredded while it still decrypted.
+    """
+    found: list[dict[str, Any]] = []
+    stack: list[tuple[Any, str]] = [(state, "")]
+    while stack:
+        node, path = stack.pop()
+        if path == field and _fieldcrypto.is_envelope(node):
+            found.append(node)
+        if isinstance(node, dict):
+            for key, value in reversed(list(node.items())):
+                stack.append((value, f"{path}.{key}" if path else str(key)))
+        elif isinstance(node, list):
+            for i in reversed(range(len(node))):
+                stack.append((node[i], f"{path}.{i}" if path else str(i)))
+    return found
 
 
 def _genesis_prev_hash(name: str) -> str:
@@ -1869,6 +1926,12 @@ class World:
             value = _resolve_encrypt_field(new_state, field)
             # Only a full valid envelope is skipped; a marker-only
             # dict is plaintext and gets encrypted like anything else.
+            # A crypto-complete envelope with a malformed shape
+            # (extra keys, missing key_id) raises instead of being
+            # skipped and later misreported.
+            shape_error = _envelope_shape_error(value)
+            if shape_error is not None:
+                raise ValueError(f"field {field!r}: {shape_error}")
             if value is _MISSING or _fieldcrypto.is_full_envelope(value):
                 continue
             data_key = secrets.token_bytes(32)
@@ -2133,7 +2196,15 @@ class World:
         while stack:
             parent, key, node, path = stack.pop()
             if _fieldcrypto.is_envelope(node):
-                key_id = str(node.get("key_id", ""))
+                shape_error = _envelope_shape_error(node)
+                if shape_error is not None or not _fieldcrypto.is_full_envelope(
+                    node
+                ):
+                    raise _fieldcrypto.DecryptionError(
+                        f"field {path!r}: malformed envelope"
+                        + (f": {shape_error}" if shape_error else "")
+                    )
+                key_id = str(node["key_id"])
                 try:
                     data_key, _ = self._field_data_key(master, key_id)
                 except RedactedError as e:
@@ -2163,10 +2234,14 @@ class World:
             state = self.proposal(seq)["state"]
         except KeyError:
             raise ValueError(f"no committed version {seq}") from None
-        value = _get_path(state, field)
-        if not _fieldcrypto.is_envelope(value):
+        envelopes = _envelopes_at_field(state, field)
+        if not envelopes:
             raise ValueError(f"field {field!r} is not encrypted at version {seq}")
-        return value, str(value.get("key_id", ""))
+        value = envelopes[0]
+        shape_error = _envelope_shape_error(value)
+        if shape_error is not None or not _fieldcrypto.is_full_envelope(value):
+            raise ValueError(f"field {field!r}: malformed envelope")
+        return value, str(value["key_id"])
 
     def redact(self, seq: int, field: str, master_key: bytes) -> dict[str, Any]:
         """Crypto-shred one encrypted field: destroy its data key.
@@ -2184,6 +2259,11 @@ class World:
         """
         master = _require_bytes_like(master_key, "master_key")
         _, key_id = self._envelope_at(seq, field)
+        return self._redact_key(seq, field, key_id, master)
+
+    def _redact_key(
+        self, seq: int, field: str, key_id: str, master: bytes
+    ) -> dict[str, Any]:
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
@@ -2240,17 +2320,30 @@ class World:
         # scan collects the seqs whose state carries an envelope at
         # the path; the per-seq authorized redact() path (master-key
         # unwrap before any delete) runs only for those hits.
-        hits: list[int] = []
+        hits: list[tuple[int, str]] = []
+        seen_keys: set[str] = set()
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
             for r in rows:
-                value = _get_path(_loads_state(r["state"]), field)
-                if _fieldcrypto.is_envelope(value):
-                    hits.append(int(r["seq"]))
+                for envelope in _envelopes_at_field(
+                    _loads_state(r["state"]), field
+                ):
+                    shape_error = _envelope_shape_error(envelope)
+                    if shape_error is not None or not _fieldcrypto.is_full_envelope(
+                        envelope
+                    ):
+                        raise ValueError(
+                            f"field {field!r}: malformed envelope at "
+                            f"version {int(r['seq'])}"
+                        )
+                    key_id = str(envelope["key_id"])
+                    if key_id not in seen_keys:
+                        seen_keys.add(key_id)
+                        hits.append((int(r["seq"]), key_id))
         receipts: list[dict[str, Any]] = []
-        for seq in hits:
+        for seq, key_id in hits:
             try:
-                receipts.append(self.redact(seq, field, master))
+                receipts.append(self._redact_key(seq, field, key_id, master))
             except RedactedError:
                 continue  # already shredded
         return receipts
