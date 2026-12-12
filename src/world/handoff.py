@@ -918,6 +918,12 @@ def validate_state(state: AgentState) -> None:
       different existing evidence id;
     - a successor (``supersedes`` set) carries its own id, so the
       superseded entity's successor is addressable;
+    - an accepted decision successor requires its predecessor to be
+      ``"superseded"`` or ``"reversed"``, and a live (asserted or
+      contested) claim successor requires its predecessor to be
+      ``"superseded"`` or ``"retracted"``: one chain never carries
+      two live revisions (a proposed decision successor is a draft
+      and leaves its predecessor live until acceptance);
     - a claim marked ``"verified"`` is ``"asserted"`` and cites at
       least one supports-stance evidence item: a verified retracted,
       contested, or unsupported claim is a contradiction on the
@@ -1023,6 +1029,17 @@ def validate_state(state: AgentState) -> None:
             seen.add(cur)
             nxt = by_id.get(cur)
             cur = nxt.supersedes if nxt is not None else None
+    for d in state.decisions:
+        if d.status == "accepted" and d.supersedes is not None:
+            predecessor = by_id[d.supersedes]
+            if predecessor.status in ("proposed", "accepted"):
+                raise ValueError(
+                    f"decision {d.id!r} is accepted and supersedes "
+                    f"{d.supersedes!r}, which is still "
+                    f"{predecessor.status!r}: retire the predecessor "
+                    "('superseded' or 'reversed') so the chain has "
+                    "one live revision"
+                )
     for a in state.assumptions:
         if a.validated_by is not None and a.validated_by not in evidence_ids:
             raise ValueError(
@@ -1087,6 +1104,18 @@ def validate_state(state: AgentState) -> None:
             seen_claims.add(cur_claim)
             nxt_claim = claims_by_id.get(cur_claim)
             cur_claim = nxt_claim.supersedes if nxt_claim is not None else None
+
+    for c in state.claims:
+        if c.status in ("asserted", "contested") and c.supersedes is not None:
+            predecessor = claims_by_id[c.supersedes]
+            if predecessor.status in ("asserted", "contested"):
+                raise ValueError(
+                    f"claim {c.id!r} is {c.status!r} and supersedes "
+                    f"{c.supersedes!r}, which is still "
+                    f"{predecessor.status!r}: retire the predecessor "
+                    "('superseded' or 'retracted') so the chain has "
+                    "one live revision"
+                )
 
     evidence_by_id = {e.id: e for e in state.evidence if e.id}
     for c in state.claims:
@@ -1408,9 +1437,14 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
     evidence, and which entry is authoritative now (the last one, in
     the latest committed snapshot).
 
-    A snapshot whose handoff section lacks the decision contributes no
-    entry: removal is expressed by status (``"superseded"`` or
-    ``"reversed"``), not by silently dropping the decision.
+    Removal is visible, never silent: the first snapshot after an
+    appearance that lacks the decision emits one entry with status
+    ``"removed"`` (carrying the last recorded text), and a later
+    reappearance emits a fresh entry even when its content is
+    identical to the pre-removal revision. Snapshots with no
+    handoff section at all are not removals; they carry no handoff
+    timeline. An empty ``decision_id`` raises KeyError: it would
+    otherwise match an anonymous decision.
 
     Raises KeyError if no committed snapshot contains the decision.
     """
@@ -1418,9 +1452,13 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
         raise TypeError(
             f"decision_id must be a string, got {type(decision_id).__name__}"
         )
+    if not decision_id:
+        raise KeyError("no decision with an empty id has a revision chain")
     w = _coerce_world(world)
     entries: list[dict[str, Any]] = []
     last_key: tuple[Any, ...] | None = None
+    last_entry: dict[str, Any] | None = None
+    present = False
     for row in w.history():
         if row["status"] != "COMMITTED":
             continue
@@ -1430,11 +1468,29 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             continue
         match: dict[str, Any] | None = None
         for d in raw.get("decisions", []):
-            if isinstance(d, dict) and str(d.get("id", "")) == decision_id:
+            if isinstance(d, dict) and d.get("id") == decision_id:
                 match = d
                 break
         if match is None:
+            if present and last_entry is not None:
+                entries.append(
+                    {
+                        "seq": int(row["seq"]),
+                        "timestamp": row["timestamp"],
+                        "actor": row["actor"],
+                        "note": row["note"],
+                        "status": "removed",
+                        "text": last_entry["text"],
+                        "rationale": last_entry["rationale"],
+                        "supersedes": None,
+                        "evidence_ids": [],
+                        "claim_ids": [],
+                    }
+                )
+                present = False
+                last_key = None
             continue
+        present = True
         entry = {
             "seq": int(row["seq"]),
             "timestamp": row["timestamp"],
@@ -1466,6 +1522,7 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
         if key != last_key:
             entries.append(entry)
             last_key = key
+            last_entry = entry
     if not entries:
         raise KeyError(f"no decision with id {decision_id!r} in world {w.name!r}")
     return entries
@@ -1689,7 +1746,9 @@ def packet_from_state(
         "next_actions": list(state.next_actions),
     }
     if transactions is not None:
-        packet["transactions"] = [dict(t) for t in transactions]
+        from copy import deepcopy as _deepcopy
+
+        packet["transactions"] = _deepcopy(list(transactions))
     # Derived freshness view: a successor must see that evidence aged
     # out, and which claims need re-verification, without asking.
     from .freshness import evidence_freshness, reverification_triggers
