@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from . import ed25519
+
 __all__ = [
     "REGISTRY_KEY",
     "ROLE_PERMISSIONS",
@@ -82,6 +84,10 @@ def _normalize_key(value: Any) -> str:
         raise ValueError("public key hex must be hex") from exc
     if len(raw) != 32:
         raise ValueError("public key hex must encode 32 bytes")
+    if not ed25519.is_valid_public_key(raw):
+        # Small-order, non-canonical, and off-curve keys were never
+        # legitimately signable; the identity key forges any message.
+        raise ValueError("public key is not a valid Ed25519 public key")
     return raw.hex()
 
 
@@ -105,6 +111,9 @@ class Actor:
             raise TypeError("actor_id must be a string")
         if not self.actor_id.strip():
             raise ValueError("actor_id must be nonempty")
+        if self.actor_id != self.actor_id.strip():
+            # " alice" and "alice" must not be two identities.
+            raise ValueError("actor_id must not have surrounding whitespace")
         roles = frozenset(self.roles)
         for role in roles:
             if not isinstance(role, Role):
@@ -340,8 +349,8 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     """
     if not isinstance(registry, ActorRegistry):
         raise TypeError("registry must be an ActorRegistry")
-    if not isinstance(actor, str) or not actor:
-        raise TypeError("actor must be a nonempty string")
+    if not isinstance(actor, str) or not actor.strip() or actor != actor.strip():
+        raise TypeError("actor must be a nonempty string without surrounding whitespace")
     doc, version = world.read()
     raw_existing = doc.get(REGISTRY_KEY)
     if raw_existing is not None:
@@ -356,6 +365,19 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                         raise PermissionDenied(
                             f"replacement registry would erase revocation "
                             f"of actor {existing_id!r}; revocation is terminal"
+                        )
+                    if (
+                        replacement.public_key_hex != existing_actor.public_key_hex
+                        or replacement.previous_public_key_hexes
+                        != existing_actor.previous_public_key_hexes
+                    ):
+                        # Keeping the id revoked while moving its key
+                        # to a fresh actor erases revocation of the
+                        # key itself, which is the compromised thing.
+                        raise PermissionDenied(
+                            f"replacement registry would rebind the keys "
+                            f"of revoked actor {existing_id!r}; "
+                            "revocation is terminal"
                         )
     new_doc = dict(doc)
     new_doc[REGISTRY_KEY] = registry.to_dict()

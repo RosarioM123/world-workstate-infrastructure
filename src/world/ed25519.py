@@ -15,7 +15,14 @@ from __future__ import annotations
 import hashlib
 import os
 
-__all__ = ["SCALAR_BYTES", "checkvalid", "create_keypair", "publickey", "signature"]
+__all__ = [
+    "SCALAR_BYTES",
+    "checkvalid",
+    "create_keypair",
+    "is_valid_public_key",
+    "publickey",
+    "signature",
+]
 
 SCALAR_BYTES = 32
 
@@ -95,12 +102,50 @@ def _decodepoint(s: bytes) -> tuple[int, int, int, int]:
     y = int.from_bytes(s, "little")
     sign = y >> 255
     y &= _MASK255
+    if y >= _Q:
+        # Non-canonical encoding: y and y - q name the same point,
+        # so one key would have two byte identities.
+        raise ValueError("point encoding is not canonical")
     x = _xrecover(y)
+    if x == 0 and sign:
+        raise ValueError("point encoding has negative zero x")
     if (x & 1) != sign:
         x = _Q - x
     if (-x * x + y * y - 1 - _D * x * x * y * y) % _Q != 0:
         raise ValueError("point is not on the curve")
     return _to_extended((x, y))
+
+
+def _is_identity(p: tuple[int, int, int, int]) -> bool:
+    x, y, z, _t = p
+    return x % _Q == 0 and (y - z) % _Q == 0
+
+
+def _in_prime_subgroup(p: tuple[int, int, int, int]) -> bool:
+    """True only for non-identity points of prime order L.
+
+    Small-order points (identity included) satisfy the verification
+    equation for attacker-chosen signatures: with A = identity,
+    R = S*B verifies for every message. Mixed torsion components
+    are rejected too. Legitimately generated keys and R values are
+    scalar multiples of the base point, so they always pass.
+    """
+    if _is_identity(_scalarmult(p, 8)):
+        return False
+    return _is_identity(_scalarmult(p, _L))
+
+
+def is_valid_public_key(public_key: bytes) -> bool:
+    """Canonical, on-curve, prime-subgroup public key check."""
+    if not isinstance(public_key, (bytes, bytearray, memoryview)):
+        return False
+    raw = bytes(public_key)
+    if len(raw) != 32:
+        return False
+    try:
+        return _in_prime_subgroup(_decodepoint(raw))
+    except ValueError:
+        return False
 
 
 def _clamp(h: bytes) -> int:
@@ -121,16 +166,27 @@ _BASE_EXT = _to_extended((_Bx, _By))
 
 def publickey(secret_key: bytes) -> bytes:
     """Derive the 32-byte public key from a 32-byte secret seed."""
-    if len(secret_key) != 32:
+    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
         raise ValueError("secret key must be 32 bytes")
-    a = _clamp(_sha512(secret_key))
+    a = _clamp(_sha512(bytes(secret_key)))
     return _encodepoint(_scalarmult(_BASE_EXT, a))
 
 
 def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
     """Sign ``message``; returns the 64-byte signature R || S."""
-    if len(secret_key) != 32:
+    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
         raise ValueError("secret key must be 32 bytes")
+    if not isinstance(message, (bytes, bytearray, memoryview)):
+        raise TypeError("message must be bytes")
+    if not isinstance(public_key, (bytes, bytearray, memoryview)) or len(public_key) != 32:
+        raise ValueError("public key must be 32 bytes")
+    secret_key = bytes(secret_key)
+    message = bytes(message)
+    public_key = bytes(public_key)
+    if public_key != publickey(secret_key):
+        # Signing under a foreign or small-order public key would
+        # mint a signature that misattributes or never verifies.
+        raise ValueError("public key does not match the secret key")
     h = _sha512(secret_key)
     a = _clamp(h)
     r = _hint(h[32:] + message) % _L
@@ -141,11 +197,22 @@ def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
 
 def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
     """Verify a signature. Returns True/False, never raises on bad input."""
+    if not isinstance(sig, (bytes, bytearray, memoryview)):
+        return False
+    if not isinstance(message, (bytes, bytearray, memoryview)):
+        return False
+    if not isinstance(public_key, (bytes, bytearray, memoryview)):
+        return False
+    sig = bytes(sig)
+    message = bytes(message)
+    public_key = bytes(public_key)
     try:
         if len(sig) != 64 or len(public_key) != 32:
             return False
         big_r = _decodepoint(sig[:32])
         a_pt = _decodepoint(public_key)
+        if not _in_prime_subgroup(a_pt) or not _in_prime_subgroup(big_r):
+            return False
         s = int.from_bytes(sig[32:], "little")
         if s >= _L:
             return False
@@ -156,7 +223,7 @@ def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
         x1, y1, z1, _ = lhs
         x2, y2, z2, _ = rhs
         return (x1 * z2 - x2 * z1) % _Q == 0 and (y1 * z2 - y2 * z1) % _Q == 0
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
@@ -164,7 +231,7 @@ def create_keypair(seed: bytes | None = None) -> tuple[bytes, bytes]:
     """Generate a (secret_key, public_key) pair from an optional 32-byte seed."""
     if seed is None:
         seed = os.urandom(32)
-    if len(seed) != 32:
+    if not isinstance(seed, (bytes, bytearray, memoryview)) or len(seed) != 32:
         raise ValueError("seed must be 32 bytes")
     sk = bytes(seed)
     return sk, publickey(sk)
