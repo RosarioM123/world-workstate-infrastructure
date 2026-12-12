@@ -153,9 +153,7 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
     return dependents
 
 
-def _impact_from(
-    state: AgentState, start: tuple[str, str]
-) -> dict[str, list[Any]]:
+def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[Any]]:
     """Transitive dependents of one entity, partitioned by section."""
     graph = _typed_graph(state)
     reached: set[tuple[str, str]] = set()

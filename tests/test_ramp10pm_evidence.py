@@ -315,9 +315,7 @@ def test_challenge_preset_target_must_match():
         challenge_evidence(
             state,
             "e1",
-            challenge=Evidence(
-                "not y", id="e2", stance="contradicts", challenges="e9"
-            ),
+            challenge=Evidence("not y", id="e2", stance="contradicts", challenges="e9"),
         )
 
 

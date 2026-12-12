@@ -561,9 +561,7 @@ def append_event(
                     f"actor {actor_id!r} is not registered; event refused"
                 )
             if actor_record.revoked:
-                raise PermissionDenied(
-                    f"actor {actor_id!r} is revoked; event refused"
-                )
+                raise PermissionDenied(f"actor {actor_id!r} is revoked; event refused")
             if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
                 raise ValueError("secret_key must be 32 bytes")
             if actor_record.public_key_hex is None or (

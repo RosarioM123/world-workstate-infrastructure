@@ -727,10 +727,9 @@ def reconcile(
             receipt = _strict_json_copy(receipt, "receipt")
         except (TypeError, ValueError):
             receipt = {"idempotency_key": None}
-        if (
-            receipt.get("idempotency_key") != current["idempotency_key"]
-            or set(receipt) <= {"idempotency_key"}
-        ):
+        if receipt.get("idempotency_key") != current["idempotency_key"] or set(
+            receipt
+        ) <= {"idempotency_key"}:
             flag_for_review(
                 w,
                 tx_id,
@@ -797,9 +796,7 @@ def reconcile_all(
         # One malformed stored record must not stop reconciliation
         # of every other transaction after a crash. It is reported
         # unknown under its mapping key and left untouched.
-        if not isinstance(record, dict) or not isinstance(
-            record.get("tx_id"), str
-        ):
+        if not isinstance(record, dict) or not isinstance(record.get("tx_id"), str):
             report["unknown"].append(str(key))
             continue
         tx_id = str(record["tx_id"])

@@ -136,7 +136,9 @@ def create_saga(
         payload = dict(step["payload"])
         payload["saga_id"] = saga_id
         payload["step_index"] = i
-        tx.propose(w, step["tx_id"], step["kind"], payload, actor=actor, registry=registry)
+        tx.propose(
+            w, step["tx_id"], step["kind"], payload, actor=actor, registry=registry
+        )
     record: dict[str, Any] = {
         "saga_id": saga_id,
         "actor": actor,
@@ -321,9 +323,7 @@ def _compensation_done(
 
 
 def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
-    existing = {
-        r["tx_id"] for r in tx.list_transactions(world) if isinstance(r, dict)
-    }
+    existing = {r["tx_id"] for r in tx.list_transactions(world) if isinstance(r, dict)}
     base = f"{step_tx_id}:compensate"
     if base not in existing:
         return base
@@ -407,9 +407,7 @@ def begin_compensation(
         tx.get_transaction(w, step["tx_id"])["status"] for step in saga["steps"]
     ]
     if not any(status in _FAILED for status in statuses):
-        raise SagaError(
-            f"saga {saga_id!r} has no failed step; nothing to compensate"
-        )
+        raise SagaError(f"saga {saga_id!r} has no failed step; nothing to compensate")
     plan = plan_compensation(w, saga_id)["plan"]
     created: list[str] = []
     for entry in plan:
@@ -417,8 +415,12 @@ def begin_compensation(
         payload["saga_id"] = saga_id
         payload["compensates"] = entry["for_tx_id"]
         tx.propose(
-            w, entry["compensation_tx_id"], entry["kind"], payload,
-            actor=actor, registry=registry,
+            w,
+            entry["compensation_tx_id"],
+            entry["kind"],
+            payload,
+            actor=actor,
+            registry=registry,
         )
         created.append(entry["compensation_tx_id"])
     if created:

@@ -120,9 +120,7 @@ def reverification_triggers(
         """(reason, supporting, missing) or None when support is fresh."""
         missing = [eid for eid in cited if eid not in freshness]
         supporting = [
-            eid
-            for eid in cited
-            if eid in freshness and stance.get(eid) == "supports"
+            eid for eid in cited if eid in freshness and stance.get(eid) == "supports"
         ]
         if missing:
             # A citation to evidence that does not exist is the
@@ -156,8 +154,7 @@ def reverification_triggers(
             "decision_ids": [
                 d.id
                 for d in state.decisions
-                if claim.id in d.claim_ids
-                and d.status in ("proposed", "accepted")
+                if claim.id in d.claim_ids and d.status in ("proposed", "accepted")
             ],
         }
         if missing:
@@ -182,8 +179,10 @@ def reverification_triggers(
         verdict = assess(cited)
         if verdict is None:
             continue
-        if not decision.evidence_ids and live_claims and all(
-            claim.id in triggered_claim_ids for claim in live_claims
+        if (
+            not decision.evidence_ids
+            and live_claims
+            and all(claim.id in triggered_claim_ids for claim in live_claims)
         ):
             # The claim triggers already name this decision; a second
             # decision trigger would only duplicate them. A decision

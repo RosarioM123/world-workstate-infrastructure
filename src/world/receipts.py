@@ -95,9 +95,7 @@ def _canonical(receipt: dict[str, Any]) -> str:
     Canonical JSON keeps those distinct, matching what SQLite
     actually stores.
     """
-    return json.dumps(
-        receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    return json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def _validate_prune_timestamp(timestamp: Any) -> float:

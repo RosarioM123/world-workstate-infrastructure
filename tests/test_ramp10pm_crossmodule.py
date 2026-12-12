@@ -115,25 +115,41 @@ def test_append_event_rejects_unregistered_revoked_and_wrong_key(tmp_path):
     save_registry(world, registry, actor="admin")
     with pytest.raises((PermissionDenied, ValueError)):
         append_event(
-            world, actor_id="mallory", secret_key=SK_B,
-            event_type="note", payload={}, timestamp=TS,
+            world,
+            actor_id="mallory",
+            secret_key=SK_B,
+            event_type="note",
+            payload={},
+            timestamp=TS,
         )
     with pytest.raises((PermissionDenied, ValueError)):
         append_event(
-            world, actor_id="alice", secret_key=SK_B,
-            event_type="note", payload={}, timestamp=TS,
+            world,
+            actor_id="alice",
+            secret_key=SK_B,
+            event_type="note",
+            payload={},
+            timestamp=TS,
         )
     assert load_events(world) == []
     append_event(
-        world, actor_id="alice", secret_key=SK_A,
-        event_type="note", payload={"n": 1}, timestamp=TS,
+        world,
+        actor_id="alice",
+        secret_key=SK_A,
+        event_type="note",
+        payload={"n": 1},
+        timestamp=TS,
     )
     registry.revoke("alice")
     save_registry(world, registry, actor="admin")
     with pytest.raises((PermissionDenied, ValueError)):
         append_event(
-            world, actor_id="alice", secret_key=SK_A,
-            event_type="note", payload={"n": 2}, timestamp=TS,
+            world,
+            actor_id="alice",
+            secret_key=SK_A,
+            event_type="note",
+            payload={"n": 2},
+            timestamp=TS,
         )
     assert len(load_events(world)) == 1
 
@@ -149,17 +165,29 @@ def test_verify_chain_accepts_iterable_and_flags_retired_after_current():
     )
     assert verify_chain(iter([]), registry).ok
     old = sign_event(
-        actor_id="alice", secret_key=SK_A, event_type="note",
-        payload={"n": 1}, prev_hash=GENESIS_PREV_HASH, timestamp=TS,
+        actor_id="alice",
+        secret_key=SK_A,
+        event_type="note",
+        payload={"n": 1},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp=TS,
     )
     new = sign_event(
-        actor_id="alice", secret_key=SK_B, event_type="note",
-        payload={"n": 2}, prev_hash=old.event_hash, timestamp=TS,
+        actor_id="alice",
+        secret_key=SK_B,
+        event_type="note",
+        payload={"n": 2},
+        prev_hash=old.event_hash,
+        timestamp=TS,
     )
     assert verify_chain(iter([old, new]), registry).ok
     late_old = sign_event(
-        actor_id="alice", secret_key=SK_A, event_type="note",
-        payload={"n": 3}, prev_hash=new.event_hash, timestamp=TS,
+        actor_id="alice",
+        secret_key=SK_A,
+        event_type="note",
+        payload={"n": 3},
+        prev_hash=new.event_hash,
+        timestamp=TS,
     )
     report = verify_chain([old, new, late_old], registry)
     assert not report.ok
@@ -169,8 +197,12 @@ def test_verify_chain_accepts_iterable_and_flags_retired_after_current():
 def test_signed_event_payload_is_isolated_and_immutable():
     payload = {"nested": {"n": 1}}
     event = sign_event(
-        actor_id="alice", secret_key=SK_A, event_type="note",
-        payload=payload, prev_hash=GENESIS_PREV_HASH, timestamp=TS,
+        actor_id="alice",
+        secret_key=SK_A,
+        event_type="note",
+        payload=payload,
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp=TS,
     )
     payload["nested"]["n"] = 99
     assert event.payload["nested"]["n"] == 1
@@ -198,11 +230,15 @@ def _complete(world, tx_id, actor="agent"):
 def _saga_steps():
     return [
         {
-            "tx_id": "reserve", "kind": "book", "payload": {},
+            "tx_id": "reserve",
+            "kind": "book",
+            "payload": {},
             "compensation": {"kind": "release", "payload": {}},
         },
         {
-            "tx_id": "charge", "kind": "pay", "payload": {},
+            "tx_id": "charge",
+            "kind": "pay",
+            "payload": {},
             "compensation": {"kind": "refund", "payload": {}},
         },
     ]
@@ -216,8 +252,11 @@ def test_compensation_squat_is_blocked_and_replanned(tmp_path):
     # Unrelated transaction squats the compensation markers with
     # the wrong kind.
     tx.propose(
-        world, "squat", "unrelated",
-        {"saga_id": "trip", "compensates": "reserve"}, actor="mallory",
+        world,
+        "squat",
+        "unrelated",
+        {"saga_id": "trip", "compensates": "reserve"},
+        actor="mallory",
     )
     plan = plan_compensation(world, "trip")
     assert plan["blocked"] == ["reserve"]
@@ -263,7 +302,9 @@ def test_create_saga_validates_payloads_before_proposing(tmp_path):
 
 def _exec_registry():
     registry = ActorRegistry()
-    registry.register(Actor("exec", roles={Role.EXECUTOR, Role.CONTRIBUTOR, Role.APPROVER}))
+    registry.register(
+        Actor("exec", roles={Role.EXECUTOR, Role.CONTRIBUTOR, Role.APPROVER})
+    )
     registry.register(Actor("vera", roles={Role.VERIFIER}))
     return registry
 
@@ -271,11 +312,10 @@ def _exec_registry():
 def test_internal_flag_for_review_respects_registry(tmp_path):
     world = _world(tmp_path)
     registry = _exec_registry()
-    tx.propose(
-        world, "t1", "pay", {"max_attempts": 1}, actor="exec", registry=registry
-    )
+    tx.propose(world, "t1", "pay", {"max_attempts": 1}, actor="exec", registry=registry)
     tx.authorize(world, "t1", actor="exec", registry=registry)
     tx.begin_execution(world, "t1", actor="exec", registry=registry)
+
     # Reconcile lookup failure would flag for review, a VERIFY
     # transition the EXECUTE-only actor must not perform.
     def boom(_key):
@@ -289,9 +329,7 @@ def test_internal_flag_for_review_respects_registry(tmp_path):
 def test_max_attempts_escalation_respects_registry(tmp_path):
     world = _world(tmp_path)
     registry = _exec_registry()
-    tx.propose(
-        world, "t1", "pay", {"max_attempts": 1}, actor="exec", registry=registry
-    )
+    tx.propose(world, "t1", "pay", {"max_attempts": 1}, actor="exec", registry=registry)
     tx.authorize(world, "t1", actor="exec", registry=registry)
     tx.begin_execution(world, "t1", actor="exec", registry=registry)
     tx.reconcile(world, "t1", lambda _key: None, actor="exec", registry=registry)
@@ -307,8 +345,10 @@ def test_verify_only_from_observed_and_requires_bool(tmp_path):
     called = []
     with pytest.raises(tx.TransactionError):
         tx.verify(
-            world, "t1",
-            lambda r, p: called.append(True) or True, actor="agent",
+            world,
+            "t1",
+            lambda r, p: called.append(True) or True,
+            actor="agent",
         )
     assert called == []
     assert tx.get_transaction(world, "t1")["status"] == tx.AUTHORIZED
@@ -325,9 +365,7 @@ def test_verify_only_from_observed_and_requires_bool(tmp_path):
 def test_requires_approval_must_be_bool(tmp_path, bad):
     world = _world(tmp_path)
     with pytest.raises((TypeError, ValueError)):
-        tx.propose(
-            world, "t1", "pay", {"requires_approval": bad}, actor="agent"
-        )
+        tx.propose(world, "t1", "pay", {"requires_approval": bad}, actor="agent")
 
 
 @pytest.mark.parametrize(
@@ -348,8 +386,10 @@ def test_record_observation_rejects_tuple_receipt(tmp_path):
     key = tx.begin_execution(world, "t1", actor="agent")
     with pytest.raises((TypeError, ValueError)):
         tx.record_observation(
-            world, "t1",
-            {"idempotency_key": key, "amounts": (1, 2)}, actor="agent",
+            world,
+            "t1",
+            {"idempotency_key": key, "amounts": (1, 2)},
+            actor="agent",
         )
     assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
 
@@ -363,13 +403,19 @@ def test_receipt_store_cross_check(tmp_path):
     store.record({"idempotency_key": key, "amount": 10})
     with pytest.raises(tx.TransactionError):
         tx.record_observation(
-            world, "t1", {"idempotency_key": key, "amount": 999},
-            actor="agent", receipt_store=store,
+            world,
+            "t1",
+            {"idempotency_key": key, "amount": 999},
+            actor="agent",
+            receipt_store=store,
         )
     assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
     out = tx.record_observation(
-        world, "t1", {"idempotency_key": key, "amount": 10},
-        actor="agent", receipt_store=store,
+        world,
+        "t1",
+        {"idempotency_key": key, "amount": 10},
+        actor="agent",
+        receipt_store=store,
     )
     assert out["status"] == tx.OBSERVED
 
@@ -383,9 +429,11 @@ def test_reconcile_receipt_store_cross_check(tmp_path):
     store.record({"idempotency_key": key, "amount": 10})
     with pytest.raises(tx.TransactionError):
         tx.reconcile(
-            world, "t1",
+            world,
+            "t1",
             lambda _k: {"idempotency_key": key, "amount": 999},
-            actor="agent", receipt_store=store,
+            actor="agent",
+            receipt_store=store,
         )
     assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
     result = tx.reconcile(
@@ -442,12 +490,12 @@ def test_import_blocks_unknown_keys_and_preserved_limit(tmp_path):
     memory = LettaMemoryAdapter(_world(tmp_path))
     memory.put_block("persona", "p", limit=100)
     with pytest.raises((TypeError, ValueError)):
-        memory.import_blocks(
-            [{"label": "human", "value": "h", "bogus": 1}]
-        )
+        memory.import_blocks([{"label": "human", "value": "h", "bogus": 1}])
     memory.import_blocks([{"label": "persona", "value": "p2"}])
     assert memory.get_block("persona") == {
-        "label": "persona", "value": "p2", "limit": 100,
+        "label": "persona",
+        "value": "p2",
+        "limit": 100,
     }
 
 
@@ -467,8 +515,11 @@ def test_reput_type_strict_identity(tmp_path):
 
 def _task(task_id="t1", truth=None):
     return BenchTask(
-        task_id=task_id, bench=Bench.HANDOFF, domain="finance",
-        prompt="continue", stages=("a", "b"),
+        task_id=task_id,
+        bench=Bench.HANDOFF,
+        domain="finance",
+        prompt="continue",
+        stages=("a", "b"),
         ground_truth=truth if truth is not None else {"decisions": ["d1"]},
     )
 

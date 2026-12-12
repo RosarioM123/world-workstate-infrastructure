@@ -151,9 +151,7 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
     seen: set[str] = set()
     for index, task in enumerate(tasks):
         if not isinstance(task, BenchTask):
-            problems.append(
-                f"entry {index} is not a BenchTask: {type(task).__name__}"
-            )
+            problems.append(f"entry {index} is not a BenchTask: {type(task).__name__}")
             continue
         if task.task_id in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
@@ -168,8 +166,7 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
             duplicates = sorted({item for item in ids if ids.count(item) > 1})
             for item in duplicates:
                 problems.append(
-                    f"{task.task_id}: duplicate ground-truth id {item!r} "
-                    f"under {key!r}"
+                    f"{task.task_id}: duplicate ground-truth id {item!r} under {key!r}"
                 )
     covered = {task.bench for task in tasks if isinstance(task, BenchTask)}
     for bench in Bench:

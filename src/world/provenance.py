@@ -384,8 +384,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     if unsettled:
         return (
             "evidence_challenged",
-            "decision rests on contested or disputed claim(s): "
-            + ", ".join(unsettled),
+            "decision rests on contested or disputed claim(s): " + ", ".join(unsettled),
         )
     invalidated = {
         a.validated_by
@@ -399,9 +398,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
             "cited evidence validated an assumption now invalidated: "
             + ", ".join(weakened),
         )
-    supporting = [
-        eid for eid in cited if evidence_by_id[eid].stance == "supports"
-    ]
+    supporting = [eid for eid in cited if evidence_by_id[eid].stance == "supports"]
     if not supporting:
         return (
             "no_evidence",
@@ -474,8 +471,11 @@ def explain_decision(
         # solely through a retracted, superseded, or refuted claim
         # is history, not support, and listing it as backing hid
         # exactly that.
-        if claim is not None and claim.status in ("asserted", "contested") \
-                and claim.verification != "refuted":
+        if (
+            claim is not None
+            and claim.status in ("asserted", "contested")
+            and claim.verification != "refuted"
+        ):
             cited_via.extend((eid, cid) for eid in claim.evidence_ids)
     for eid, via_claim_id in cited_via:
         e = by_id.get(eid)
@@ -617,14 +617,11 @@ def decisions_for_source(
     w = _coerce_world(world)
     state = load_state(w, version=version)
     linked = {e.id for e in state.evidence if e.id and e.source == source}
-    claim_ids = {
-        c.id for c in state.claims if linked & set(c.evidence_ids)
-    }
+    claim_ids = {c.id for c in state.claims if linked & set(c.evidence_ids)}
     return [
         d.to_dict()
         for d in state.decisions
-        if any(eid in linked for eid in d.evidence_ids)
-        or claim_ids & set(d.claim_ids)
+        if any(eid in linked for eid in d.evidence_ids) or claim_ids & set(d.claim_ids)
     ]
 
 

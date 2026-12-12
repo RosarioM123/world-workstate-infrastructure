@@ -171,7 +171,6 @@ def _require_str_list(value: Any, field_name: str) -> list[str]:
     return list(value)
 
 
-
 def _check_record_keys(
     cls: type, data: dict[str, Any], label: str, required: tuple[str, ...] = ()
 ) -> None:
@@ -1038,9 +1037,7 @@ def validate_state(state: AgentState) -> None:
             )
         if e.challenges is not None:
             if not e.challenges:
-                raise ValueError(
-                    f"evidence {e.id or e.claim!r} challenges an empty id"
-                )
+                raise ValueError(f"evidence {e.id or e.claim!r} challenges an empty id")
             if e.id and e.challenges == e.id:
                 raise ValueError(f"evidence {e.id!r} challenges itself")
             if e.challenges not in evidence_ids:
@@ -1102,8 +1099,7 @@ def validate_state(state: AgentState) -> None:
                 "read as verified"
             )
         if not any(
-            (item := evidence_by_id.get(eid)) is not None
-            and item.stance == "supports"
+            (item := evidence_by_id.get(eid)) is not None and item.stance == "supports"
             for eid in c.evidence_ids
         ):
             raise ValueError(
@@ -1808,9 +1804,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if items("dropped_tasks"):
         lines.append("Dropped tasks:")
         for t in items("dropped_tasks"):
-            serves = (
-                f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
-            )
+            serves = f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
             lines.append(
                 f"  - [{t.get('id', '')}, dropped, owner {t.get('owner', '')}] "
                 f"{t.get('title', '')}{serves}"
@@ -1824,9 +1818,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             if d.get("evidence_ids")
             else ""
         )
-        claims = (
-            f" (claims: {', '.join(d['claim_ids'])})" if d.get("claim_ids") else ""
-        )
+        claims = f" (claims: {', '.join(d['claim_ids'])})" if d.get("claim_ids") else ""
         lines.append(
             f"  - [{d.get('id', '')}, {d.get('status', '')}] {d.get('text', '')} "
             f"-- why: {d.get('rationale', '')}{ev}{claims}"
@@ -1838,9 +1830,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         stance = (
             f" [{e['stance']}]" if e.get("stance", "supports") != "supports" else ""
         )
-        challenges = (
-            f" (challenges: {e['challenges']})" if e.get("challenges") else ""
-        )
+        challenges = f" (challenges: {e['challenges']})" if e.get("challenges") else ""
         lines.append(
             f"  - [{e.get('id', '')}, {e.get('kind', '')}] {e.get('claim', '')} "
             f"(source: {e.get('source', '')}){stance}{challenges}"
@@ -1936,7 +1926,9 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         lines.append("  (none)")
     for err in items("known_errors"):
         if err.get("kind") == "blocked_task":
-            lines.append(f"  - [blocked task {err.get('id', '')}] {err.get('title', '')}")
+            lines.append(
+                f"  - [blocked task {err.get('id', '')}] {err.get('title', '')}"
+            )
         elif err.get("kind") == "invalidated_assumption":
             lines.append(
                 f"  - [invalidated assumption {err.get('id', '')}] "
