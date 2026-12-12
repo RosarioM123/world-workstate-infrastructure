@@ -141,9 +141,7 @@ def _validate_lookup_key(idempotency_key: Any) -> str:
     if not isinstance(idempotency_key, str):
         raise TypeError("idempotency_key must be a string")
     if not idempotency_key.strip() or idempotency_key != idempotency_key.strip():
-        raise ValueError(
-            "idempotency_key must not be empty or padded with whitespace"
-        )
+        raise ValueError("idempotency_key must not be empty or padded with whitespace")
     return idempotency_key
 
 
@@ -254,8 +252,7 @@ class SqliteReceiptStore:
             self._conn.close()
             self._closed = True
             raise ValueError(
-                f"incompatible receipts table schema {shape!r}; "
-                f"expected {expected!r}"
+                f"incompatible receipts table schema {shape!r}; expected {expected!r}"
             )
 
     def _require_open(self) -> None:
@@ -304,7 +301,7 @@ class SqliteReceiptStore:
             return None
         raw = row[0]
         if not isinstance(raw, str):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 - corrupt stored value, not a caller type error
                 f"corrupt receipt row for key {idempotency_key!r}: not text"
             )
         try:
@@ -317,7 +314,7 @@ class SqliteReceiptStore:
                 f"corrupt receipt row for key {idempotency_key!r}: {exc}"
             ) from exc
         if not isinstance(parsed, dict):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 - corrupt stored value
                 f"corrupt receipt row for key {idempotency_key!r}: "
                 "receipt is not a mapping"
             )

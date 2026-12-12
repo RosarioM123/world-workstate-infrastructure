@@ -166,7 +166,10 @@ _BASE_EXT = _to_extended((_Bx, _By))
 
 def publickey(secret_key: bytes) -> bytes:
     """Derive the 32-byte public key from a 32-byte secret seed."""
-    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
+    if (
+        not isinstance(secret_key, (bytes, bytearray, memoryview))
+        or len(secret_key) != 32
+    ):
         raise ValueError("secret key must be 32 bytes")
     a = _clamp(_sha512(bytes(secret_key)))
     return _encodepoint(_scalarmult(_BASE_EXT, a))
@@ -174,11 +177,17 @@ def publickey(secret_key: bytes) -> bytes:
 
 def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
     """Sign ``message``; returns the 64-byte signature R || S."""
-    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
+    if (
+        not isinstance(secret_key, (bytes, bytearray, memoryview))
+        or len(secret_key) != 32
+    ):
         raise ValueError("secret key must be 32 bytes")
     if not isinstance(message, (bytes, bytearray, memoryview)):
         raise TypeError("message must be bytes")
-    if not isinstance(public_key, (bytes, bytearray, memoryview)) or len(public_key) != 32:
+    if (
+        not isinstance(public_key, (bytes, bytearray, memoryview))
+        or len(public_key) != 32
+    ):
         raise ValueError("public key must be 32 bytes")
     secret_key = bytes(secret_key)
     message = bytes(message)
@@ -211,7 +220,12 @@ def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
             return False
         big_r = _decodepoint(sig[:32])
         a_pt = _decodepoint(public_key)
-        if not _in_prime_subgroup(a_pt) or not _in_prime_subgroup(big_r):
+        # A must be in the prime subgroup (small-order and mixed
+        # torsion keys are forgeable or misattributing). R only
+        # needs small-order rejection: under the exact equation
+        # with a subgroup A, a torsion component in R cannot be
+        # arranged without the secret key.
+        if not _in_prime_subgroup(a_pt) or _is_identity(_scalarmult(big_r, 8)):
             return False
         s = int.from_bytes(sig[32:], "little")
         if s >= _L:

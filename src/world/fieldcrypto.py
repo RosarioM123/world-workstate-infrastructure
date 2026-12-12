@@ -207,17 +207,18 @@ def _require_strict_json(value) -> None:
                 stack.append(item)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, bool) or node is None:
-            pass
-        elif type(node) is int or type(node) is str:
+        elif (
+            isinstance(node, bool)
+            or node is None
+            or type(node) is int
+            or type(node) is str
+        ):
             pass
         elif type(node) is float:
             if not math.isfinite(node):
                 raise ValueError("value numbers must be finite")
         else:
-            raise TypeError(
-                f"value must be strict JSON, got {type(node).__name__}"
-            )
+            raise TypeError(f"value must be strict JSON, got {type(node).__name__}")
 
 
 def encode_value(value) -> bytes:

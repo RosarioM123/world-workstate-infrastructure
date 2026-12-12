@@ -350,7 +350,9 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     if not isinstance(registry, ActorRegistry):
         raise TypeError("registry must be an ActorRegistry")
     if not isinstance(actor, str) or not actor.strip() or actor != actor.strip():
-        raise TypeError("actor must be a nonempty string without surrounding whitespace")
+        raise TypeError(
+            "actor must be a nonempty string without surrounding whitespace"
+        )
     doc, version = world.read()
     raw_existing = doc.get(REGISTRY_KEY)
     if raw_existing is not None:

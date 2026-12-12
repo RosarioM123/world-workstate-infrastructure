@@ -298,7 +298,6 @@ def test_reconcile_all_continues_past_permission_denied_flag(world):
     def lookup(key):
         if key == "txkey-a-bad":
             raise RuntimeError("external record unreachable")
-        return None
 
     report = tx.reconcile_all(world, lookup, actor="exec", registry=registry)
     assert report["unknown"] == ["a-bad"]
@@ -540,7 +539,9 @@ def test_verify_event_malformed_event_is_false():
 def _registry_with_revoked():
     registry = ActorRegistry()
     registry.register(Actor("root", roles={Role.ADMIN}, public_key_hex=PK_C.hex()))
-    registry.register(Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_A.hex()))
+    registry.register(
+        Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_A.hex())
+    )
     registry.revoke("alice")
     return registry
 
@@ -552,7 +553,9 @@ def test_save_registry_cannot_rebind_revoked_actors_key(world):
     # Alice stays revoked on paper but her key moves to mallory and
     # alice gets a different key: revocation of the key is erased.
     replacement.register(
-        Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_B.hex(), revoked=True)
+        Actor(
+            "alice", roles={Role.CONTRIBUTOR}, public_key_hex=PK_B.hex(), revoked=True
+        )
     )
     replacement.register(
         Actor("mallory", roles={Role.CONTRIBUTOR}, public_key_hex=PK_A.hex())
@@ -622,15 +625,12 @@ def test_sqlite_corrupt_receipt_row_fails_loudly(tmp_path):
     store = SqliteReceiptStore(path)
     store.record({"idempotency_key": "k1", "status": "done"})
     conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO receipts VALUES (?, ?, ?)", ("bad-json", "not json", 0.0))
     conn.execute(
-        "INSERT INTO receipts VALUES (?, ?, ?)", ("bad-json", "not json", 0.0)
+        "INSERT INTO receipts VALUES (?, ?, ?)",
+        ("wrong-key", '{"idempotency_key": "other", "status": "done"}', 0.0),
     )
-    conn.execute(
-        "INSERT INTO receipts VALUES (?, ?, ?)", ("wrong-key", '{"idempotency_key": "other", "status": "done"}', 0.0)
-    )
-    conn.execute(
-        "INSERT INTO receipts VALUES (?, ?, ?)", ("not-dict", '["k"]', 0.0)
-    )
+    conn.execute("INSERT INTO receipts VALUES (?, ?, ?)", ("not-dict", '["k"]', 0.0))
     conn.commit()
     conn.close()
     for key in ("bad-json", "wrong-key", "not-dict"):

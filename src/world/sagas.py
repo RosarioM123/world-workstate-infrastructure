@@ -47,7 +47,9 @@ class SagaError(Exception):
 
 def _require_canonical(value: Any, label: str) -> str:
     if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise ValueError(f"{label} must be a nonempty string without surrounding whitespace")
+        raise ValueError(
+            f"{label} must be a nonempty string without surrounding whitespace"
+        )
     return value
 
 
@@ -87,9 +89,7 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         if compensation is not None:
             if not isinstance(compensation, dict):
                 raise TypeError(f"step {i} compensation must be a dict or None")
-            _require_canonical(
-                compensation.get("kind"), f"step {i} compensation kind"
-            )
+            _require_canonical(compensation.get("kind"), f"step {i} compensation kind")
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
             compensation = {
@@ -319,8 +319,7 @@ def _squatted_compensations(
     if compensation is None:
         return []
     valid_tx_ids = {
-        record.get("tx_id")
-        for record in _compensation_records(world, saga_id, step)
+        record.get("tx_id") for record in _compensation_records(world, saga_id, step)
     }
     return [
         record
@@ -486,8 +485,7 @@ def begin_compensation(
                     actor=actor,
                     note=f"begin compensation for saga {saga_id}",
                     expected_version=version,
-                    idempotency_key=key_override
-                    or f"saga:{saga_id}:compensating",
+                    idempotency_key=key_override or f"saga:{saga_id}:compensating",
                 )
             except ConflictError:
                 continue
@@ -495,9 +493,7 @@ def begin_compensation(
                 stored = _records(w.state()).get(saga_id)
                 if isinstance(stored, dict) and stored.get("compensating") is True:
                     break
-                key_override = (
-                    f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
-                )
+                key_override = f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
                 continue
             break
     return created

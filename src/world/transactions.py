@@ -194,9 +194,7 @@ def _receipt_store_methods(receipt_store: Any) -> tuple[Any, Any]:
     return get, record
 
 
-def _check_receipt_store_conflict(
-    receipt: dict[str, Any], receipt_store: Any
-) -> None:
+def _check_receipt_store_conflict(receipt: dict[str, Any], receipt_store: Any) -> None:
     """Raise if the store already holds a different receipt.
 
     Read-only: recording happens only after the transaction
@@ -207,14 +205,13 @@ def _check_receipt_store_conflict(
         return
     get, _record = _receipt_store_methods(receipt_store)
     existing = get(receipt["idempotency_key"])
-    if existing is not None:
-        if _canonical_json(_strict_json_copy(existing, "receipt")) != _canonical_json(
-            receipt
-        ):
-            raise TransactionError(
-                "receipt conflicts with the receipt already in the "
-                "receipt store for this idempotency key; original preserved"
-            )
+    if existing is not None and _canonical_json(
+        _strict_json_copy(existing, "receipt")
+    ) != _canonical_json(receipt):
+        raise TransactionError(
+            "receipt conflicts with the receipt already in the "
+            "receipt store for this idempotency key; original preserved"
+        )
 
 
 def _record_receipt_store(receipt: dict[str, Any], receipt_store: Any) -> None:
@@ -311,11 +308,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         problems.append("payload must be a mapping")
     for field_name in ("kind", "actor", "idempotency_key"):
         value = record.get(field_name)
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or value != value.strip()
-        ):
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
             problems.append(f"{field_name} must be a canonical string")
     history = record.get("history")
     if not isinstance(history, list) or not all(
@@ -327,8 +320,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         problems.append("receipt must be a mapping or None")
     if problems:
         raise TransactionError(
-            f"transaction {tx_id!r} record is malformed: "
-            + "; ".join(problems)
+            f"transaction {tx_id!r} record is malformed: " + "; ".join(problems)
         )
     return record
 
@@ -409,8 +401,7 @@ def _mutate(
 def _move(record: dict[str, Any], to_status: str) -> dict[str, Any]:
     if record.get("status") not in _TRANSITIONS:
         raise TransactionError(
-            f"transaction record is malformed: unknown status "
-            f"{record.get('status')!r}"
+            f"transaction record is malformed: unknown status {record.get('status')!r}"
         )
     allowed = _TRANSITIONS[record["status"]]
     if to_status not in allowed:
@@ -642,17 +633,12 @@ def record_observation(
     # receipt there and block the real one.
     if current["status"] != EXECUTING:
         raise TransactionError(
-            f"transaction {tx_id!r} cannot move from "
-            f"{current['status']} to {OBSERVED}"
+            f"transaction {tx_id!r} cannot move from {current['status']} to {OBSERVED}"
         )
     if receipt.get("idempotency_key") != current["idempotency_key"]:
-        raise TransactionError(
-            "receipt idempotency key does not match the transaction"
-        )
+        raise TransactionError("receipt idempotency key does not match the transaction")
     if set(receipt) <= {"idempotency_key"}:
-        raise TransactionError(
-            "receipt carries no outcome beyond its idempotency key"
-        )
+        raise TransactionError("receipt carries no outcome beyond its idempotency key")
     _check_receipt_store_conflict(receipt, receipt_store)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:

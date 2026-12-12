@@ -191,6 +191,7 @@ def _freeze(value: Any) -> Any:
             stack.extend(node.values() if isinstance(node, dict) else node)
     frozen: dict[int, Any] = {}
     for node in reversed(order):
+        built: Any
         if isinstance(node, dict):
             built = _FrozenDict.__new__(_FrozenDict)
             dict.__init__(built)
@@ -237,9 +238,7 @@ def _json_bytes(value: Any) -> bytes:
                 stack.append(("value", node[index]))
             stack.append(("text", "["))
         else:
-            parts.append(
-                json.dumps(node, ensure_ascii=False, allow_nan=False)
-            )
+            parts.append(json.dumps(node, ensure_ascii=False, allow_nan=False))
     return "".join(parts).encode("utf-8")
 
 
@@ -421,15 +420,11 @@ def verify_chain(
     from a trusted record to detect a cut tail.
     """
     if isinstance(events, (str, bytes, dict)) or events is None:
-        return ChainReport(
-            ok=False, checked=0, failures=["malformed events container"]
-        )
+        return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     try:
         events = list(events)
     except TypeError:
-        return ChainReport(
-            ok=False, checked=0, failures=["malformed events container"]
-        )
+        return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     failures: list[str] = []
     if not isinstance(registry, ActorRegistry):
         failures.append("malformed registry: not an ActorRegistry")
@@ -475,8 +470,7 @@ def verify_chain(
         label = f"event {index} ({event.actor_id}/{event.event_type})"
         if expected_prev is None:
             failures.append(
-                f"{label}: prev_hash linkage cannot be verified "
-                "after a malformed event"
+                f"{label}: prev_hash linkage cannot be verified after a malformed event"
             )
         elif event.prev_hash != expected_prev:
             failures.append(f"{label}: prev_hash does not link to previous event")
@@ -493,7 +487,9 @@ def verify_chain(
             # Previous-only records have no current key: append_event
             # refuses them, so their events must not verify forever
             # under a retired key with no rotation successor.
-            failures.append(f"{label}: actor has no current public key")
+            failures.append(
+                f"{label}: actor has no registered public key (no current key)"
+            )
         else:
             keys = list(actor.all_public_key_hexes)
             cached = last_good_key.get(event.actor_id)
