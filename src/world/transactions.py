@@ -56,6 +56,7 @@ from __future__ import annotations
 import json
 import math
 import time
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -94,8 +95,10 @@ class TransactionError(Exception):
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str) or isinstance(value, bool):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
-    if not value:
+    if not value.strip():
         raise ValueError(f"{label} must not be empty")
+    if value != value.strip():
+        raise ValueError(f"{label} must not have surrounding whitespace")
     return value
 
 
@@ -135,31 +138,74 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
             raise TypeError(
                 f"{label} values must be JSON values, got {type(node).__name__}"
             )
-    return json.loads(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    )
+    copies: dict[int, Any] = {}
+    order: list[Any] = []
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            order.append(node)
+            stack.extend(node.values() if isinstance(node, dict) else node)
+    for node in reversed(order):
+        if isinstance(node, dict):
+            copies[id(node)] = {
+                key: copies.get(id(item), item) for key, item in node.items()
+            }
+        else:
+            copies[id(node)] = [copies.get(id(item), item) for item in node]
+    return copies[id(value)]
 
 
 def _canonical_json(value: dict[str, Any]) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    """Canonical JSON, iteratively so deep receipts do not recurse."""
+    parts: list[str] = []
+    stack: list[tuple[str, Any]] = [("value", value)]
+    while stack:
+        kind, node = stack.pop()
+        if kind == "text":
+            parts.append(node)
+        elif isinstance(node, dict):
+            items = sorted(node.items())
+            stack.append(("text", "}"))
+            for index in range(len(items) - 1, -1, -1):
+                key, item = items[index]
+                if index < len(items) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", item))
+                stack.append(("text", json.dumps(key) + ":"))
+            stack.append(("text", "{"))
+        elif isinstance(node, list):
+            stack.append(("text", "]"))
+            for index in range(len(node) - 1, -1, -1):
+                if index < len(node) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", node[index]))
+            stack.append(("text", "["))
+        else:
+            parts.append(json.dumps(node, allow_nan=False))
+    return "".join(parts)
 
 
-def _cross_check_receipt_store(receipt: dict[str, Any], receipt_store: Any) -> None:
-    """Converge a receipt with an external receipt store.
-
-    A different receipt already stored for the idempotency key is
-    a conflict and raises before any transaction state changes.
-    A matching receipt is fine. An absent receipt is recorded
-    into the store so the two records cannot diverge silently.
-    Without ``receipt_store=`` the caller owns keeping the
-    transaction receipt and any external store in agreement.
-    """
-    if receipt_store is None:
-        return
+def _receipt_store_methods(receipt_store: Any) -> tuple[Any, Any]:
     get = getattr(receipt_store, "get", None)
     record = getattr(receipt_store, "record", None)
     if not callable(get) or not callable(record):
         raise TypeError("receipt_store must provide get() and record()")
+    return get, record
+
+
+def _check_receipt_store_conflict(
+    receipt: dict[str, Any], receipt_store: Any
+) -> None:
+    """Raise if the store already holds a different receipt.
+
+    Read-only: recording happens only after the transaction
+    transition succeeds, so a rejected observation cannot poison
+    the store and block the real receipt later.
+    """
+    if receipt_store is None:
+        return
+    get, _record = _receipt_store_methods(receipt_store)
     existing = get(receipt["idempotency_key"])
     if existing is not None:
         if _canonical_json(_strict_json_copy(existing, "receipt")) != _canonical_json(
@@ -169,7 +215,12 @@ def _cross_check_receipt_store(receipt: dict[str, Any], receipt_store: Any) -> N
                 "receipt conflicts with the receipt already in the "
                 "receipt store for this idempotency key; original preserved"
             )
+
+
+def _record_receipt_store(receipt: dict[str, Any], receipt_store: Any) -> None:
+    if receipt_store is None:
         return
+    _get, record = _receipt_store_methods(receipt_store)
     record(_deepcopy_state(receipt))
 
 
@@ -234,6 +285,54 @@ def live_transactions(
     ]
 
 
+def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
+    """Shape-check a stored record; malformed means TransactionError.
+
+    Stored records can be hand-edited or corrupted. Coercing
+    transitions="7", attempts=True, or history="abc" and persisting
+    the result rewrites evidence; crashing with a raw KeyError
+    hides which record is bad. Legitimate records always carry
+    these fields with these types.
+    """
+    if not isinstance(record, dict):
+        raise TransactionError(
+            f"transaction {tx_id!r} record is malformed: not a mapping"
+        )
+    problems: list[str] = []
+    if record.get("tx_id") != tx_id:
+        problems.append("tx_id does not match its record key")
+    if record.get("status") not in _TRANSITIONS:
+        problems.append(f"unknown status {record.get('status')!r}")
+    for field_name in ("transitions", "attempts", "reconciliations"):
+        value = record.get(field_name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            problems.append(f"{field_name} must be a nonnegative integer")
+    if not isinstance(record.get("payload"), dict):
+        problems.append("payload must be a mapping")
+    for field_name in ("kind", "actor", "idempotency_key"):
+        value = record.get(field_name)
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or value != value.strip()
+        ):
+            problems.append(f"{field_name} must be a canonical string")
+    history = record.get("history")
+    if not isinstance(history, list) or not all(
+        isinstance(entry, dict) for entry in history
+    ):
+        problems.append("history must be a list of mappings")
+    receipt = record.get("receipt")
+    if receipt is not None and not isinstance(receipt, dict):
+        problems.append("receipt must be a mapping or None")
+    if problems:
+        raise TransactionError(
+            f"transaction {tx_id!r} record is malformed: "
+            + "; ".join(problems)
+        )
+    return record
+
+
 def _mutate(
     world: World,
     tx_id: str,
@@ -249,6 +348,7 @@ def _mutate(
     same transition serialize instead of both succeeding.
     """
     last_error: ConflictError | None = None
+    key_override: str | None = None
     for _ in range(_MAX_WRITE_ATTEMPTS):
         doc, version = world.read()
         records = _records(doc)
@@ -256,6 +356,7 @@ def _mutate(
             current = records[tx_id]
         except KeyError:
             raise KeyError(f"unknown transaction {tx_id!r}") from None
+        _validate_record(current, tx_id)
         updated = change(_deepcopy_state(current))
         updated["updated_at"] = time.time()
         if updated["status"] != current["status"]:
@@ -273,9 +374,11 @@ def _mutate(
         new_records[tx_id] = updated
         new_doc = dict(doc)
         new_doc[TX_KEY] = new_records
-        key = f"tx:{tx_id}:{updated['status']}:{updated['transitions']}"
+        key = key_override or (
+            f"tx:{tx_id}:{updated['status']}:{updated['transitions']}"
+        )
         try:
-            world.update(
+            seq = world.update(
                 new_doc,
                 actor=actor,
                 note=note,
@@ -285,6 +388,18 @@ def _mutate(
         except ConflictError as e:
             last_error = e
             continue
+        if seq <= version:
+            # Idempotency replay: no row was appended. That is a
+            # legitimate dedupe only if the stored record already
+            # equals the intended one. After a document wipe (or a
+            # squatted key) it does not, and returning success
+            # would report a transition that never landed. Retry
+            # under an incarnation-unique key instead.
+            stored = _records(world.state()).get(tx_id)
+            if stored == updated:
+                return _deepcopy_state(updated)
+            key_override = f"{key}:retry:{uuid.uuid4().hex}"
+            continue
         return _deepcopy_state(updated)
     raise TransactionError(
         f"transaction {tx_id!r} stayed contended after {_MAX_WRITE_ATTEMPTS} attempts"
@@ -292,6 +407,11 @@ def _mutate(
 
 
 def _move(record: dict[str, Any], to_status: str) -> dict[str, Any]:
+    if record.get("status") not in _TRANSITIONS:
+        raise TransactionError(
+            f"transaction record is malformed: unknown status "
+            f"{record.get('status')!r}"
+        )
     allowed = _TRANSITIONS[record["status"]]
     if to_status not in allowed:
         raise TransactionError(
@@ -352,6 +472,7 @@ def propose(
         "history": [{"from": None, "to": PROPOSED, "actor": actor, "at": now}],
     }
     last_error: ConflictError | None = None
+    key_override: str | None = None
     for _ in range(_MAX_WRITE_ATTEMPTS):
         doc, version = w.read()
         records = _records(doc)
@@ -362,15 +483,23 @@ def propose(
         new_doc = dict(doc)
         new_doc[TX_KEY] = new_records
         try:
-            w.update(
+            seq = w.update(
                 new_doc,
                 actor=actor,
                 note=f"propose transaction {tx_id}",
                 expected_version=version,
-                idempotency_key=f"tx:{tx_id}:proposed:0",
+                idempotency_key=key_override or f"tx:{tx_id}:proposed:0",
             )
         except ConflictError as e:
             last_error = e
+            continue
+        if seq <= version:
+            # Replay of a deterministic key whose write is no
+            # longer in the document (wipe or squat): retry under
+            # an incarnation-unique key rather than fake success.
+            if _records(w.state()).get(tx_id) == record:
+                return _deepcopy_state(record)
+            key_override = f"tx:{tx_id}:proposed:0:retry:{uuid.uuid4().hex}"
             continue
         return _deepcopy_state(record)
     raise TransactionError(
@@ -447,7 +576,7 @@ def begin_execution(
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
-    current = get_transaction(w, tx_id)
+    current = _validate_record(get_transaction(w, tx_id), tx_id)
     cap = current["payload"].get("max_attempts")
     if (
         current["status"] == AUTHORIZED
@@ -507,11 +636,24 @@ def record_observation(
         registry.require(actor, Permission.EXECUTE)
     receipt = _strict_json_copy(receipt, "receipt")
     w = _coerce_world(world)
-    current = get_transaction(w, tx_id)
-    if receipt.get("idempotency_key") == current["idempotency_key"] and not (
-        set(receipt) <= {"idempotency_key"}
-    ):
-        _cross_check_receipt_store(receipt, receipt_store)
+    current = _validate_record(get_transaction(w, tx_id), tx_id)
+    # Validate the transition and receipt before touching the
+    # receipt store: a rejected observation must not plant its
+    # receipt there and block the real one.
+    if current["status"] != EXECUTING:
+        raise TransactionError(
+            f"transaction {tx_id!r} cannot move from "
+            f"{current['status']} to {OBSERVED}"
+        )
+    if receipt.get("idempotency_key") != current["idempotency_key"]:
+        raise TransactionError(
+            "receipt idempotency key does not match the transaction"
+        )
+    if set(receipt) <= {"idempotency_key"}:
+        raise TransactionError(
+            "receipt carries no outcome beyond its idempotency key"
+        )
+    _check_receipt_store_conflict(receipt, receipt_store)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         if receipt.get("idempotency_key") != record["idempotency_key"]:
@@ -526,7 +668,9 @@ def record_observation(
         record["receipt"] = _deepcopy_state(receipt)
         return record
 
-    return _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
+    updated = _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
+    _record_receipt_store(receipt, receipt_store)
+    return updated
 
 
 def verify(
@@ -556,7 +700,7 @@ def verify(
     if not callable(check):
         raise TypeError("check must be callable")
     w = _coerce_world(world)
-    current = get_transaction(w, tx_id)
+    current = _validate_record(get_transaction(w, tx_id), tx_id)
     if current["status"] != OBSERVED:
         raise TransactionError(
             f"only an observed transaction can be verified, "
@@ -700,7 +844,7 @@ def reconcile(
     if not callable(lookup):
         raise TypeError("lookup must be callable")
     w = _coerce_world(world)
-    current = get_transaction(w, tx_id)
+    current = _validate_record(get_transaction(w, tx_id), tx_id)
     if current["status"] != EXECUTING:
         raise TransactionError(
             f"only an executing transaction can be reconciled, "
@@ -739,7 +883,7 @@ def reconcile(
             )
             return "unknown"
 
-        _cross_check_receipt_store(receipt, receipt_store)
+        _check_receipt_store_conflict(receipt, receipt_store)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
             record = _move(record, OBSERVED)
@@ -748,6 +892,7 @@ def reconcile(
             return record
 
         _mutate(w, tx_id, actor, f"reconcile transaction {tx_id}", found)
+        _record_receipt_store(receipt, receipt_store)
         return "observed"
 
     def absent(record: dict[str, Any]) -> dict[str, Any]:
@@ -796,7 +941,11 @@ def reconcile_all(
         # One malformed stored record must not stop reconciliation
         # of every other transaction after a crash. It is reported
         # unknown under its mapping key and left untouched.
-        if not isinstance(record, dict) or not isinstance(record.get("tx_id"), str):
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("tx_id"), str)
+            or record.get("tx_id") != key
+        ):
             report["unknown"].append(str(key))
             continue
         tx_id = str(record["tx_id"])
@@ -806,10 +955,21 @@ def reconcile_all(
         try:
             classification = reconcile(w, tx_id, lookup, actor=actor, registry=registry)
         except TransactionError:
-            # Raced with another reconciler or executor between the
-            # listing and the per-transaction check. The other writer
-            # owns the outcome now; report it as skipped, not unknown.
-            report["skipped"].append(tx_id)
+            # A race means another writer moved it out of executing
+            # and owns the outcome: skipped. Still executing means
+            # this record itself failed (malformed, conflicting
+            # receipt): unknown, and the sweep continues either way.
+            current = _records(w.state()).get(tx_id)
+            if isinstance(current, dict) and current.get("status") == EXECUTING:
+                report["unknown"].append(tx_id)
+            else:
+                report["skipped"].append(tx_id)
+            continue
+        except Exception:  # noqa: BLE001 - one tx must not abort the sweep
+            # PermissionDenied from flag-for-review (EXECUTE-only
+            # actor) and any other per-transaction failure land in
+            # unknown; the remaining transactions still reconcile.
+            report["unknown"].append(tx_id)
             continue
         report[classification].append(tx_id)
     return report
