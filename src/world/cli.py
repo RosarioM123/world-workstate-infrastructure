@@ -501,21 +501,17 @@ def cmd_export(args: argparse.Namespace) -> int:
         storage = w.path.parent.resolve()
         if target.suffix == ".db" and target.parent == storage:
             raise ValueError(
-                f"refusing to export over a database file in the "
-                f"storage dir {target}"
+                f"refusing to export over a database file in the storage dir {target}"
             )
         if target.exists():
             if target.suffix == ".db" and _is_world_db(target):
-                raise ValueError(
-                    f"refusing to export over a world database {target}"
-                )
+                raise ValueError(f"refusing to export over a world database {target}")
             protected = list(own)
             for db in storage.glob("*.db"):
                 if _is_world_db(db):
                     protected.append(db.resolve())
                     protected.extend(
-                        Path(str(db) + suffix).resolve()
-                        for suffix in ("-wal", "-shm")
+                        Path(str(db) + suffix).resolve() for suffix in ("-wal", "-shm")
                     )
             for candidate in protected:
                 try:

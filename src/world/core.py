@@ -261,7 +261,9 @@ def _loads_state(text: str) -> dict[str, Any]:
     # lone surrogates; serving it crashes UTF-8 encoding downstream,
     # so report it cleanly here. Iterative, like the write-side walk.
     if not isinstance(parsed, dict):
-        raise ValueError(
+        # ValueError, not TypeError: stored-data corruption is the
+        # clean client-error type read paths already map to 400.
+        raise ValueError(  # noqa: TRY004
             f"stored state is not a JSON object, got {type(parsed).__name__}"
         )
     stack: list[Any] = [parsed]
@@ -725,9 +727,7 @@ def _leaf_bytes(value: Any, seq: int) -> bytes:
     """
     if not _is_hex_hash(value):
         raise ValueError(f"row hash at seq {seq} is not valid hex: {value!r:.80}")
-    return hashlib.sha256(
-        f"world-leaf-v2:{seq}:{value.lower()}".encode()
-    ).digest()
+    return hashlib.sha256(f"world-leaf-v2:{seq}:{value.lower()}".encode()).digest()
 
 
 def _parse_tip_fields(
@@ -929,9 +929,7 @@ class World:
                 return {}, 0
             return _loads_state(row["state"]), int(row["seq"])
 
-    def _judge(
-        self, old: dict[str, Any], state: dict[str, Any]
-    ) -> str | None:
+    def _judge(self, old: dict[str, Any], state: dict[str, Any]) -> str | None:
         """Run invariants; return the sanitized rejection reason or None."""
         for inv in self._invariants:
             try:
@@ -1014,6 +1012,7 @@ class World:
                 else:
                     final_note = note
                 cx.execute("BEGIN IMMEDIATE")
+                rolled_back = False
                 try:
                     latest = self._latest_committed(cx)
                     latest_seq = int(latest["seq"]) if latest is not None else 0
@@ -1028,6 +1027,7 @@ class World:
                     )
                     if latest_seq != cur_seq and not dedupe_hit:
                         cx.rollback()
+                        rolled_back = True
                         if expected_version is not None:
                             raise ConflictError(
                                 f"expected version {expected_version}, "
@@ -1044,13 +1044,8 @@ class World:
                         recheck_version=expected_version,
                     )
                 except BaseException:
-                    # continue above already rolled back; a second
-                    # rollback on a closed transaction is a no-op in
-                    # sqlite3, but guard the ConflictError path too.
-                    try:
+                    if not rolled_back:
                         cx.rollback()
-                    except Exception:
-                        pass
                     raise
                 else:
                     cx.commit()
@@ -2241,9 +2236,7 @@ class World:
             parent, key, node, path = stack.pop()
             if _fieldcrypto.is_envelope(node):
                 shape_error = _envelope_shape_error(node)
-                if shape_error is not None or not _fieldcrypto.is_full_envelope(
-                    node
-                ):
+                if shape_error is not None or not _fieldcrypto.is_full_envelope(node):
                     raise _fieldcrypto.DecryptionError(
                         f"field {path!r}: malformed envelope"
                         + (f": {shape_error}" if shape_error else "")
@@ -2369,9 +2362,7 @@ class World:
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
             for r in rows:
-                for envelope in _envelopes_at_field(
-                    _loads_state(r["state"]), field
-                ):
+                for envelope in _envelopes_at_field(_loads_state(r["state"]), field):
                     shape_error = _envelope_shape_error(envelope)
                     if shape_error is not None or not _fieldcrypto.is_full_envelope(
                         envelope
@@ -2506,7 +2497,7 @@ class World:
             if type(seq) is not int or not _is_hex_hash(row_hash):
                 return False
             expect_leaf = _leaf_bytes(row_hash, seq).hex()
-            if not hmac.compare_digest(expect_leaf, leaf.lower()):
+            if not hmac.compare_digest(expect_leaf, str(leaf).lower()):
                 return False
         if not isinstance(siblings, list):
             return False

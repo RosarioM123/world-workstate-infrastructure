@@ -207,9 +207,7 @@ def test_redact_field_finds_dotted_key_envelope(tmp_path):
 def test_server_unknown_body_key_rejected(tmp_path):
     c = _client(tmp_path)
     c.post("/v1/update", json={"state": {"a": 1}})
-    r = c.post(
-        "/v1/update", json={"state": {"a": 2}, "expected_verison": 99}
-    )
+    r = c.post("/v1/update", json={"state": {"a": 2}, "expected_verison": 99})
     assert r.status_code == 400
     assert World("srv", dir=str(tmp_path)).state() == {"a": 1}
 
@@ -391,9 +389,7 @@ def test_import_conflicting_field_keys_abort_before_versions(tmp_path):
 def test_cli_empty_idempotency_key_rejected(tmp_path):
     state = tmp_path / "s.json"
     state.write_text('{"a": 1}')
-    rc = _cli(
-        tmp_path, "update", "w", "--file", str(state), "--idempotency-key", ""
-    )
+    rc = _cli(tmp_path, "update", "w", "--file", str(state), "--idempotency-key", "")
     assert rc == 1
     assert World("w", dir=str(tmp_path)).version == 0
 

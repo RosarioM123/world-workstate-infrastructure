@@ -408,6 +408,7 @@ _SIMULATED_BEHAVIOR: dict[str, tuple[int, bool]] = {
     "world": (2, False),
 }
 
+
 def _truth_ids(task: BenchTask) -> set[str]:
     """Ground-truth ids for a task; missing or empty truth is an error.
 

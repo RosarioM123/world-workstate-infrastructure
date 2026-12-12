@@ -329,9 +329,7 @@ class LangGraphCheckpointer:
             if not isinstance(section, dict):
                 # Same clean error as the per-thread path; a corrupt
                 # section used to read as an empty listing here.
-                raise TypeError(
-                    f"document key {_CHECKPOINT_KEY!r} is not a mapping"
-                )
+                raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
             thread_ids = sorted(section)
         else:
             thread_ids = [_thread_id(config)]
