@@ -184,7 +184,7 @@ def _check_record_keys(
     from dataclasses import fields as _fields
 
     allowed = {f.name for f in _fields(cls)}
-    unknown = sorted(set(data) - allowed)
+    unknown = sorted(set(data) - allowed, key=repr)
     if unknown:
         raise ValueError(f"{label} record has unknown keys {unknown}")
     missing = [key for key in required if key not in data]
@@ -388,8 +388,12 @@ def _parse_timestamp(value: str, label: str) -> datetime | None:
     A timestamp without a UTC offset is rejected: freshness computed
     against a guessed timezone would be silently wrong.
     """
-    if not value:
+    if value is None or value == "":
         return None
+    if not isinstance(value, str):
+        raise TypeError(
+            f"{label} must be an ISO 8601 string, got {type(value).__name__}"
+        )
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError:
@@ -1019,6 +1023,13 @@ def validate_state(state: AgentState) -> None:
                     f"{len(found)} successors; exactly one decision must "
                     "supersede it (or mark it 'reversed' instead)"
                 )
+    for predecessor_id, found in successors.items():
+        if len(found) > 1:
+            raise ValueError(
+                f"decision {predecessor_id!r} has {len(found)} successors "
+                f"{found}: supersession is a chain, not a branch, so the "
+                "current revision stays unambiguous"
+            )
     # Supersession cycles would make "current version" undefined.
     for d in state.decisions:
         seen: set[str] = set()
@@ -1040,12 +1051,25 @@ def validate_state(state: AgentState) -> None:
                     "('superseded' or 'reversed') so the chain has "
                     "one live revision"
                 )
+    evidence_stance = {e.id: e.stance for e in state.evidence if e.id}
     for a in state.assumptions:
         if a.validated_by is not None and a.validated_by not in evidence_ids:
             raise ValueError(
                 f"assumption {a.id or a.text!r} validated_by unknown "
                 f"evidence id {a.validated_by!r}"
             )
+        if a.status == "validated":
+            if not a.validated_by:
+                raise ValueError(
+                    f"assumption {a.id or a.text!r} is marked validated "
+                    "but names no validating evidence"
+                )
+            if evidence_stance.get(a.validated_by) != "supports":
+                raise ValueError(
+                    f"assumption {a.id or a.text!r} is marked validated "
+                    f"by {a.validated_by!r}, whose stance is "
+                    f"{evidence_stance.get(a.validated_by)!r}, not supports"
+                )
     for e in state.evidence:
         if e.source_id is not None and e.source_id not in source_ids:
             raise ValueError(
@@ -1053,6 +1077,12 @@ def validate_state(state: AgentState) -> None:
                 f"source id {e.source_id!r}"
             )
         if e.challenges is not None:
+            if not e.id:
+                raise ValueError(
+                    f"evidence {e.claim!r} challenges {e.challenges!r} "
+                    "but has no id: an anonymous challenger cannot be "
+                    "cited, impacted, or audited"
+                )
             if not e.challenges:
                 raise ValueError(f"evidence {e.id or e.claim!r} challenges an empty id")
             if e.id and e.challenges == e.id:
@@ -1093,6 +1123,12 @@ def validate_state(state: AgentState) -> None:
                     f"{len(found)} successors; exactly one claim must "
                     "supersede it (or mark it 'retracted' instead)"
                 )
+    for predecessor_id, found in claim_successors.items():
+        if len(found) > 1:
+            raise ValueError(
+                f"claim {predecessor_id!r} has {len(found)} successors "
+                f"{found}: supersession is a chain, not a branch"
+            )
     for c in state.claims:
         seen_claims: set[str] = set()
         cur_claim = c.supersedes
