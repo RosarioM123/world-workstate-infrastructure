@@ -2,7 +2,7 @@
 
 Re-verifies a `src/world` hash chain with **no shared code** with the
 Python implementation: the chain rule (`world-genesis:{name}` seed,
-`\n`-joined field hashing, link checks) is reimplemented from the spec
+v2 length-prefixed field hashing with legacy v1 acceptance, link checks) is reimplemented from the spec
 in C#. If the Python code had a bug that made `verify()` lie, this
 verifier would still catch it, because it does not trust the Python
 code at all. (The legacy engine has its own verifier in

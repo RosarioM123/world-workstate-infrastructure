@@ -7,10 +7,12 @@
 //
 // Chain rule (must match _row_hash / _genesis_prev_hash in core.py):
 //   genesis_prev = SHA256-HEX( UTF8("world-genesis:{name}") )
-//   row_hash     = SHA256-HEX( UTF8(
-//                    prev_hash + LF + seq + LF + timestamp + LF +
-//                    (actor or "") + LF + (note or "") + LF +
-//                    status + LF + state) )
+//   row_hash v2  = SHA256-HEX( "world-row-v2" + for each field in
+//                    (prev_hash, seq, timestamp, actor, note, status,
+//                    state): "N" if null, else "S" + 8-byte big-endian
+//                    UTF8 length + UTF8 bytes )
+//   Legacy v1 rows (newline-joined fields, actor null as "") are also
+//   accepted, matching core.py dual verification; new rows are v2.
 //   row 1 prev_hash must equal genesis_prev; every later row's
 //   prev_hash must equal the previous row's hash.
 //
@@ -76,7 +78,7 @@ public static class Program
             lastSeq = seq;
 
             string timestamp = Str(row, "timestamp");
-            string actor = Str(row, "actor");
+            string actor = StrOrNull(row, "actor");
             string note = Str(row, "note");
             string status = Str(row, "status");
             string state = Str(row, "state");
@@ -90,12 +92,18 @@ public static class Program
                 return 1;
             }
 
-            string payload = string.Join("\n", new string[]
+            string[] fields = new string[]
             {
                 prevHash, seq.ToString(), timestamp, actor, note, status, state
-            });
-            string recomputed = Sha256Hex(payload);
-            if (!FixedTimeEqual(recomputed, storedHash))
+            };
+            string recomputed = RowHashV2(fields);
+            string legacy = Sha256Hex(string.Join("\n", new string[]
+            {
+                prevHash, seq.ToString(), timestamp, actor ?? "", note,
+                status, state
+            }));
+            if (!FixedTimeEqual(recomputed, storedHash)
+                && !FixedTimeEqual(legacy, storedHash))
             {
                 Console.Error.WriteLine("hash mismatch at seq " + seq);
                 return 1;
@@ -151,6 +159,45 @@ public static class Program
             return s == null ? "" : s;
         }
         return "";
+    }
+
+    private static string StrOrNull(JsonElement row, string name)
+    {
+        JsonElement el;
+        if (row.TryGetProperty(name, out el)
+            && el.ValueKind == JsonValueKind.String)
+        {
+            return el.GetString();
+        }
+        return null;
+    }
+
+    private static string RowHashV2(string[] fields)
+    {
+        using (var ms = new System.IO.MemoryStream())
+        {
+            byte[] magic = Encoding.UTF8.GetBytes("world-row-v2");
+            ms.Write(magic, 0, magic.Length);
+            foreach (string field in fields)
+            {
+                if (field == null)
+                {
+                    ms.WriteByte((byte)'N');
+                }
+                else
+                {
+                    byte[] raw = Encoding.UTF8.GetBytes(field);
+                    ms.WriteByte((byte)'S');
+                    for (int i = 7; i >= 0; i--)
+                    {
+                        ms.WriteByte((byte)((long)raw.Length >> (8 * i)));
+                    }
+                    ms.Write(raw, 0, raw.Length);
+                }
+            }
+            return Convert.ToHexString(
+                SHA256.HashData(ms.ToArray())).ToLowerInvariant();
+        }
     }
 
     private static string Sha256Hex(string s)
