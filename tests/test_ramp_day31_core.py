@@ -93,9 +93,8 @@ def test_update_rejudges_when_state_moves_during_judgment(tmp_path):
         if new["n"] < old.get("n", 0):
             raise InvariantViolation("decrease")
 
+    World("w", dir=str(tmp_path)).update({"n": 1})
     w = World("w", dir=str(tmp_path), invariants=[inv])
-    w.update({"n": 1})
-    fired.clear()
     with pytest.raises(InvariantViolation):
         w.update({"n": 5})
     assert w.state() == {"n": 10}
@@ -113,9 +112,8 @@ def test_update_rejudge_can_now_pass(tmp_path):
         if new["n"] < old.get("n", 0):
             raise InvariantViolation("decrease")
 
+    World("w", dir=str(tmp_path)).update({"n": 10})
     w = World("w", dir=str(tmp_path), invariants=[inv])
-    w.update({"n": 10})
-    fired.clear()
     seq = w.update({"n": 5})
     assert w.state() == {"n": 5}
     assert seq == 3

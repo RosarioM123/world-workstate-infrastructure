@@ -142,6 +142,19 @@ def _reject_surrogates(value: str, label: str) -> None:
         raise ValueError(f"{label} must not contain lone surrogates") from None
 
 
+def _sanitize_reason(reason: Any) -> str:
+    """Invariant rejection reason safe to store and hash.
+
+    A reason carrying a lone surrogate used to crash the row hash
+    with a raw UnicodeEncodeError and no REJECTED row was appended:
+    the rejection evidence was lost to a formatting bug in the
+    invariant. Non-string reasons are stringified; surrogates are
+    replaced, so the verdict always lands.
+    """
+    text = reason if isinstance(reason, str) else str(reason)
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _require_string_keys(state: dict[str, Any]) -> None:
     """Reject non-string dict keys and non-JSON values in ``state``.
 
@@ -247,6 +260,10 @@ def _loads_state(text: str) -> dict[str, Any]:
     # A row written before surrogate rejection (or tampered) can hold
     # lone surrogates; serving it crashes UTF-8 encoding downstream,
     # so report it cleanly here. Iterative, like the write-side walk.
+    if not isinstance(parsed, dict):
+        raise ValueError(
+            f"stored state is not a JSON object, got {type(parsed).__name__}"
+        )
     stack: list[Any] = [parsed]
     while stack:
         node = stack.pop()
@@ -600,6 +617,8 @@ def _validate_write_metadata(
     _reject_surrogates(note, "note")
     if idempotency_key is not None:
         _reject_surrogates(idempotency_key, "idempotency_key")
+        if not idempotency_key:
+            raise ValueError("idempotency_key must not be empty")
 
 
 def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
@@ -691,6 +710,10 @@ class World:
         invariants: list[Invariant] | tuple[Invariant, ...] | None = None,
     ) -> None:
         _require_str(name, "name")
+        if len(name) > 200:
+            # The name becomes a filename; past the filesystem limit
+            # this used to surface as a raw OSError from sqlite.
+            raise ValueError("invalid world name: name is too long (max 200)")
         if not _NAME_RE.fullmatch(name):
             raise ValueError(
                 f"invalid world name {name!r}: use letters, digits, '-' and '_'"
@@ -843,6 +866,20 @@ class World:
                 return {}, 0
             return _loads_state(row["state"]), int(row["seq"])
 
+    def _judge(
+        self, old: dict[str, Any], state: dict[str, Any]
+    ) -> str | None:
+        """Run invariants; return the sanitized rejection reason or None."""
+        for inv in self._invariants:
+            try:
+                # Judge copies: an invariant that mutates its
+                # arguments must not mutate the caller's dict or
+                # the document other invariants judge.
+                inv(_deepcopy_state(old), _deepcopy_state(state))
+            except InvariantViolation as e:
+                return _sanitize_reason(e.reason)
+        return None
+
     def update(
         self,
         state: dict[str, Any],
@@ -881,63 +918,82 @@ class World:
             state_text = _canonical(state)
         except TypeError as e:
             raise ValueError(f"state is not JSON-serializable: {e}") from e
-        with closing(self._connect()) as cx:
-            cur = self._latest_committed(cx)
-            cur_seq = int(cur["seq"]) if cur is not None else 0
-            old: dict[str, Any] = _loads_state(cur["state"]) if cur is not None else {}
-            if expected_version is not None and expected_version != cur_seq:
-                raise ConflictError(
-                    f"expected version {expected_version}, current is {cur_seq}"
+        while True:
+            with closing(self._connect()) as cx:
+                cur = self._latest_committed(cx)
+                cur_seq = int(cur["seq"]) if cur is not None else 0
+                old: dict[str, Any] = (
+                    _loads_state(cur["state"]) if cur is not None else {}
                 )
-            # Judgment stays lock-free: it is a pure function of (old,
-            # state), so holding the write lock while judging would only
-            # serialize writers for no correctness gain. (The deterministic
-            # simulator relies on this: its "judge" yield point fires
-            # outside the atomic section.)
-            violation: InvariantViolation | None = None
-            for inv in self._invariants:
+                if expected_version is not None and expected_version != cur_seq:
+                    raise ConflictError(
+                        f"expected version {expected_version}, current is {cur_seq}"
+                    )
+                # Judgment stays lock-free (the deterministic simulator
+                # yields there, outside the atomic section), but a
+                # verdict is only appended if the committed state it
+                # was judged against is still current inside the write
+                # transaction. If another writer committed meanwhile,
+                # the proposal is re-judged against the new state
+                # instead of landing a verdict about a stale snapshot:
+                # two concurrent writers used to both pass a monotonic
+                # check against the same old value and commit a
+                # decrease. With expected_version the move is a
+                # ConflictError, as before.
+                reason = self._judge(old, state)
+                status = "REJECTED" if reason is not None else "COMMITTED"
+                if reason is not None:
+                    final_note = (
+                        f"{note} | REJECTED: {reason}"
+                        if note
+                        else f"REJECTED: {reason}"
+                    )
+                else:
+                    final_note = note
+                cx.execute("BEGIN IMMEDIATE")
                 try:
-                    # Judge copies: an invariant that mutates its
-                    # arguments must not mutate the caller's dict or
-                    # the document other invariants judge. The stored
-                    # row is the pre-judgment canonical text either way.
-                    inv(_deepcopy_state(old), _deepcopy_state(state))
-                except InvariantViolation as e:
-                    violation = e
-                    break
-            status = "REJECTED" if violation is not None else "COMMITTED"
-            if violation is not None:
-                final_note = (
-                    f"{note} | REJECTED: {violation.reason}"
-                    if note
-                    else f"REJECTED: {violation.reason}"
-                )
-            else:
-                final_note = note
-            # Serialize writers: the version re-check, dedupe-check, and append
-            # are one atomic step. The expected_version check before the lock
-            # is a fast path only; the re-check inside is what makes optimistic
-            # concurrency atomic, closing the read-to-lock race window.
-            # Idempotency dedupes committed updates only: every proposal is
-            # judged first, so rejected attempts are always recorded.
-            cx.execute("BEGIN IMMEDIATE")
-            try:
-                seq, _ = self._append_guarded(
-                    cx,
-                    state_text=state_text,
-                    actor=actor,
-                    note=final_note,
-                    status=status,
-                    idempotency_key=idempotency_key,
-                    recheck_version=expected_version,
-                )
-            except BaseException:
-                cx.rollback()
-                raise
-            else:
-                cx.commit()
-        if violation is not None:
-            raise InvariantViolation(violation.reason, seq=seq) from violation
+                    latest = self._latest_committed(cx)
+                    latest_seq = int(latest["seq"]) if latest is not None else 0
+                    dedupe_hit = (
+                        status == "COMMITTED"
+                        and idempotency_key is not None
+                        and cx.execute(
+                            "SELECT 1 FROM idempotency WHERE key = ?",
+                            (idempotency_key,),
+                        ).fetchone()
+                        is not None
+                    )
+                    if latest_seq != cur_seq and not dedupe_hit:
+                        cx.rollback()
+                        if expected_version is not None:
+                            raise ConflictError(
+                                f"expected version {expected_version}, "
+                                f"current is {latest_seq}"
+                            )
+                        continue
+                    seq, _ = self._append_guarded(
+                        cx,
+                        state_text=state_text,
+                        actor=actor,
+                        note=final_note,
+                        status=status,
+                        idempotency_key=idempotency_key,
+                        recheck_version=expected_version,
+                    )
+                except BaseException:
+                    # continue above already rolled back; a second
+                    # rollback on a closed transaction is a no-op in
+                    # sqlite3, but guard the ConflictError path too.
+                    try:
+                        cx.rollback()
+                    except Exception:
+                        pass
+                    raise
+                else:
+                    cx.commit()
+            break
+        if reason is not None:
+            raise InvariantViolation(reason, seq=seq)
         return seq
 
     def update_many(
@@ -990,6 +1046,10 @@ class World:
             )
         for key in keys:
             _require_optional_str(key, "idempotency_key")
+            if key is not None:
+                _reject_surrogates(key, "idempotency_key")
+                if not key:
+                    raise ValueError("idempotency_key must not be empty")
         validated: list[tuple[dict[str, Any], str]] = []
         for state in items:
             if not isinstance(state, dict):
@@ -1021,19 +1081,13 @@ class World:
                     _loads_state(cur["state"]) if cur is not None else {}
                 )
                 for (state, state_text), key in zip(validated, keys):
-                    violation: InvariantViolation | None = None
-                    for inv in self._invariants:
-                        try:
-                            inv(_deepcopy_state(old), _deepcopy_state(state))
-                        except InvariantViolation as e:
-                            violation = e
-                            break
-                    status = "REJECTED" if violation is not None else "COMMITTED"
-                    if violation is not None:
+                    reason = self._judge(old, state)
+                    status = "REJECTED" if reason is not None else "COMMITTED"
+                    if reason is not None:
                         final_note = (
-                            f"{note} | REJECTED: {violation.reason}"
+                            f"{note} | REJECTED: {reason}"
                             if note
-                            else f"REJECTED: {violation.reason}"
+                            else f"REJECTED: {reason}"
                         )
                     else:
                         final_note = note
@@ -1047,8 +1101,8 @@ class World:
                         recheck_version=expected_version if not seqs else None,
                     )
                     seqs.append(seq)
-                    if violation is not None:
-                        rejected = (violation.reason, seq)
+                    if reason is not None:
+                        rejected = (reason, seq)
                         break
                     # A dedup hit appends nothing, so the next judgment
                     # uses the unchanged doc, exactly as a re-read would.
@@ -1192,16 +1246,20 @@ class World:
                 f"invalid checkpoint name {name!r}: use letters, digits, '-' and '_'"
             )
         with closing(self._connect()) as cx:
-            cur = self._latest_committed(cx)
-            if cur is None:
-                raise ValueError("cannot checkpoint an empty world")
-            seq = int(cur["seq"])
-            tip = cx.execute(
-                "SELECT hash FROM versions WHERE seq = ?", (seq,)
-            ).fetchone()
-            pinned_hash = str(tip["hash"])
+            # Read the tip inside the write transaction: reading it
+            # before BEGIN IMMEDIATE pinned a stale seq when a
+            # concurrent commit landed in between, so the checkpoint
+            # named an older state than the one current at pin time.
             cx.execute("BEGIN IMMEDIATE")
             try:
+                cur = self._latest_committed(cx)
+                if cur is None:
+                    raise ValueError("cannot checkpoint an empty world")
+                seq = int(cur["seq"])
+                tip = cx.execute(
+                    "SELECT hash FROM versions WHERE seq = ?", (seq,)
+                ).fetchone()
+                pinned_hash = str(tip["hash"])
                 cx.execute(
                     "INSERT INTO checkpoints(name, seq, timestamp, pinned_hash)"
                     " VALUES (?, ?, ?, ?)",
@@ -1210,6 +1268,9 @@ class World:
             except sqlite3.IntegrityError:
                 cx.rollback()
                 raise ValueError(f"checkpoint {name!r} already exists") from None
+            except BaseException:
+                cx.rollback()
+                raise
             else:
                 cx.commit()
             return seq
