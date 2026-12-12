@@ -58,6 +58,8 @@ def _require_str(name: str, value: Any) -> str:
         raise TypeError(f"{name} must be a string")
     if not value.strip():
         raise ValueError(f"{name} must be nonempty")
+    if value != value.strip():
+        raise ValueError(f"{name} must not have surrounding whitespace")
     return value
 
 
@@ -108,19 +110,40 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
             raise TypeError(
                 f"payload values must be JSON values, got {type(node).__name__}"
             )
-    # Isolated copy via canonical round trip; payload is strict JSON.
-    return json.loads(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    )
+    # Isolated copy built bottom-up, iteratively: a json round trip
+    # recurses in C and deep payloads died with RecursionError.
+    copies: dict[int, Any] = {}
+    order: list[Any] = []
+    stack = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            order.append(node)
+            stack.extend(node.values() if isinstance(node, dict) else node)
+    for node in reversed(order):
+        if isinstance(node, dict):
+            copies[id(node)] = {
+                key: copies.get(id(value), value) for key, value in node.items()
+            }
+        else:
+            copies[id(node)] = [copies.get(id(value), value) for value in node]
+    return copies[id(payload)]
 
 
 class _FrozenDict(dict):
     """Dict that refuses mutation; equality and JSON behave as dict."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if getattr(self, "_sealed", False):
+            raise TypeError("signed event payload is immutable")
+        super().__init__(*args, **kwargs)
+        object.__setattr__(self, "_sealed", True)
+
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("signed event payload is immutable")
 
     __setitem__ = _refuse
+    __ior__ = _refuse
     __delitem__ = _refuse
     clear = _refuse
     pop = _refuse
@@ -131,6 +154,12 @@ class _FrozenDict(dict):
 
 class _FrozenList(list):
     """List that refuses mutation; equality and JSON behave as list."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if getattr(self, "_sealed", False):
+            raise TypeError("signed event payload is immutable")
+        super().__init__(*args, **kwargs)
+        object.__setattr__(self, "_sealed", True)
 
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("signed event payload is immutable")
@@ -150,11 +179,68 @@ class _FrozenList(list):
 
 
 def _freeze(value: Any) -> Any:
-    if isinstance(value, dict):
-        return _FrozenDict({key: _freeze(item) for key, item in value.items()})
-    if isinstance(value, list):
-        return _FrozenList(_freeze(item) for item in value)
-    return value
+    """Deep-freeze iteratively so deep payloads do not recurse."""
+    if not isinstance(value, (dict, list)):
+        return value
+    order: list[Any] = []
+    stack: list[Any] = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (dict, list)):
+            order.append(node)
+            stack.extend(node.values() if isinstance(node, dict) else node)
+    frozen: dict[int, Any] = {}
+    for node in reversed(order):
+        if isinstance(node, dict):
+            built = _FrozenDict.__new__(_FrozenDict)
+            dict.__init__(built)
+            for key, item in node.items():
+                dict.__setitem__(built, key, frozen.get(id(item), item))
+        else:
+            built = _FrozenList.__new__(_FrozenList)
+            list.__init__(built)
+            for item in node:
+                list.append(built, frozen.get(id(item), item))
+        object.__setattr__(built, "_sealed", True)
+        frozen[id(node)] = built
+    return frozen[id(value)]
+
+
+def _json_bytes(value: Any) -> bytes:
+    """Canonical JSON bytes, built iteratively.
+
+    Byte-identical to ``json.dumps(value, sort_keys=True,
+    separators=(",", ":"), ensure_ascii=False, allow_nan=False)``
+    for strict-JSON values, without recursing on deep payloads.
+    """
+    parts: list[str] = []
+    stack: list[tuple[str, Any]] = [("value", value)]
+    while stack:
+        kind, node = stack.pop()
+        if kind == "text":
+            parts.append(node)
+        elif isinstance(node, dict):
+            items = sorted(node.items())
+            stack.append(("text", "}"))
+            for index in range(len(items) - 1, -1, -1):
+                key, item = items[index]
+                if index < len(items) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", item))
+                stack.append(("text", json.dumps(key, ensure_ascii=False) + ":"))
+            stack.append(("text", "{"))
+        elif isinstance(node, list):
+            stack.append(("text", "]"))
+            for index in range(len(node) - 1, -1, -1):
+                if index < len(node) - 1:
+                    stack.append(("text", ","))
+                stack.append(("value", node[index]))
+            stack.append(("text", "["))
+        else:
+            parts.append(
+                json.dumps(node, ensure_ascii=False, allow_nan=False)
+            )
+    return "".join(parts).encode("utf-8")
 
 
 def _canonical_bytes(
@@ -172,13 +258,7 @@ def _canonical_bytes(
         "prev_hash": prev_hash,
         "timestamp": timestamp,
     }
-    return json.dumps(
-        body,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
+    return _json_bytes(body)
 
 
 @dataclass(frozen=True)
@@ -275,6 +355,9 @@ def sign_event(
     # Normalize before signing: SignedEvent lowercases prev_hash,
     # so signing the raw uppercase form produced an event that
     # could never verify.
+    actor_id = _require_str("actor_id", actor_id)
+    event_type = _require_str("event_type", event_type)
+    timestamp = _require_str("timestamp", timestamp)
     prev_hash = _require_hash("prev_hash", prev_hash)
     payload = _validate_payload(payload)
     message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
@@ -291,20 +374,27 @@ def sign_event(
 
 
 def verify_event(event: SignedEvent, public_key: bytes) -> bool:
-    if not isinstance(public_key, (bytes, bytearray)) or len(public_key) != 32:
+    if not isinstance(event, SignedEvent):
+        return False
+    if (
+        not isinstance(public_key, (bytes, bytearray, memoryview))
+        or len(public_key) != 32
+    ):
+        return False
+    if not isinstance(event.signature_hex, str):
         return False
     try:
         signature = bytes.fromhex(event.signature_hex)
+        message = _canonical_bytes(
+            event.actor_id,
+            event.event_type,
+            event.payload,
+            event.prev_hash,
+            event.timestamp,
+        )
     except (TypeError, ValueError):
         return False
-    message = _canonical_bytes(
-        event.actor_id,
-        event.event_type,
-        event.payload,
-        event.prev_hash,
-        event.timestamp,
-    )
-    return ed25519.checkvalid(signature, message, public_key)
+    return ed25519.checkvalid(signature, message, bytes(public_key))
 
 
 @dataclass(frozen=True)
@@ -330,8 +420,19 @@ def verify_chain(
     genesis hash for an empty chain) and/or ``expected_length``
     from a trusted record to detect a cut tail.
     """
-    events = list(events)
+    if isinstance(events, (str, bytes, dict)) or events is None:
+        return ChainReport(
+            ok=False, checked=0, failures=["malformed events container"]
+        )
+    try:
+        events = list(events)
+    except TypeError:
+        return ChainReport(
+            ok=False, checked=0, failures=["malformed events container"]
+        )
     failures: list[str] = []
+    if not isinstance(registry, ActorRegistry):
+        failures.append("malformed registry: not an ActorRegistry")
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
     # or pass through == coercion (True == 1, 1.0 == 1).
@@ -357,22 +458,42 @@ def verify_chain(
     # Retired-key events before any current-key event are history
     # and still verify.
     seen_current_key: set[str] = set()
+    # Highest key epoch seen per actor. Epochs run oldest retired
+    # key first to the current key last; any step backwards is a
+    # retired key used after its successor.
+    max_epoch: dict[str, int] = {}
     if expected_length is not None and len(events) != expected_length:
         failures.append(
             f"chain length {len(events)} does not match expected {expected_length}"
         )
-    expected_prev = GENESIS_PREV_HASH
+    expected_prev: str | None = GENESIS_PREV_HASH
     for index, event in enumerate(events):
+        if not isinstance(event, SignedEvent):
+            failures.append(f"event {index}: malformed event record")
+            expected_prev = None
+            continue
         label = f"event {index} ({event.actor_id}/{event.event_type})"
-        if event.prev_hash != expected_prev:
+        if expected_prev is None:
+            failures.append(
+                f"{label}: prev_hash linkage cannot be verified "
+                "after a malformed event"
+            )
+        elif event.prev_hash != expected_prev:
             failures.append(f"{label}: prev_hash does not link to previous event")
-        actor = registry.get(event.actor_id)
+        actor = (
+            registry.get(event.actor_id)
+            if isinstance(registry, ActorRegistry)
+            else None
+        )
         if actor is None:
             failures.append(f"{label}: actor is not registered")
         elif actor.revoked:
             failures.append(f"{label}: actor is revoked")
-        elif not actor.all_public_key_hexes:
-            failures.append(f"{label}: actor has no registered public key")
+        elif actor.public_key_hex is None:
+            # Previous-only records have no current key: append_event
+            # refuses them, so their events must not verify forever
+            # under a retired key with no rotation successor.
+            failures.append(f"{label}: actor has no current public key")
         else:
             keys = list(actor.all_public_key_hexes)
             cached = last_good_key.get(event.actor_id)
@@ -387,13 +508,20 @@ def verify_chain(
                 failures.append(f"{label}: signature does not verify")
             else:
                 last_good_key[event.actor_id] = verified_with
+                chronological = list(actor.previous_public_key_hexes)
+                if actor.public_key_hex is not None:
+                    chronological.append(actor.public_key_hex)
+                epoch = chronological.index(verified_with)
+                if epoch < max_epoch.get(event.actor_id, -1):
+                    failures.append(
+                        f"{label}: retired key used after a newer key; "
+                        "rotation point already passed"
+                    )
+                max_epoch[event.actor_id] = max(
+                    epoch, max_epoch.get(event.actor_id, -1)
+                )
                 if verified_with == actor.public_key_hex:
                     seen_current_key.add(event.actor_id)
-                elif event.actor_id in seen_current_key:
-                    failures.append(
-                        f"{label}: retired key used after the current "
-                        "key; rotation point already passed"
-                    )
         expected_prev = event.event_hash
     if expected_tip is not None and expected_prev != expected_tip:
         failures.append("chain tip does not match the expected tip (truncated?)")
@@ -437,9 +565,13 @@ def make_rotation_certificate(
         raise ValueError("old_secret_key must be 32 bytes")
     if not isinstance(new_public_key_hex, str):
         raise TypeError("new_public_key_hex must be a string")
+    if any(c.isspace() for c in new_public_key_hex):
+        raise ValueError("new_public_key_hex must not contain whitespace")
     new_key = bytes.fromhex(new_public_key_hex).hex()
     if len(bytes.fromhex(new_key)) != 32:
         raise ValueError("new_public_key_hex must encode 32 bytes")
+    if not ed25519.is_valid_public_key(bytes.fromhex(new_key)):
+        raise ValueError("new_public_key_hex is not a valid Ed25519 public key")
     old_public = ed25519.publickey(bytes(old_secret_key))
     if new_key == old_public.hex():
         raise ValueError("new key is the old key; that is not a rotation")
@@ -493,8 +625,12 @@ def verify_rotation_certificate(
         new_key_raw = certificate["new_public_key_hex"]
         if not isinstance(new_key_raw, str):
             return False
+        if any(c.isspace() for c in new_key_raw):
+            return False
         new_key = bytes.fromhex(new_key_raw).hex()
         if len(bytes.fromhex(new_key)) != 32 or new_key == old_key.hex():
+            return False
+        if not ed25519.is_valid_public_key(bytes.fromhex(new_key)):
             return False
         signature_raw = certificate["signature_hex"]
         if not isinstance(signature_raw, str):
@@ -572,9 +708,23 @@ def append_event(
                     f"secret key does not match the current public key "
                     f"of actor {actor_id!r}; event refused"
                 )
-        prev_hash = (
-            SignedEvent.from_dict(raw[-1]).event_hash if raw else GENESIS_PREV_HASH
-        )
+        # Validate the whole existing log, not just its tip:
+        # appending onto a corrupt or unlinked log would extend a
+        # chain that can never verify and bury the corruption.
+        prev_hash = GENESIS_PREV_HASH
+        for index, entry in enumerate(raw):
+            try:
+                existing = SignedEvent.from_dict(entry)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"signed event log is corrupt at index {index}: {exc}"
+                ) from exc
+            if existing.prev_hash != prev_hash:
+                raise ValueError(
+                    f"signed event log is corrupt at index {index}: "
+                    "prev_hash does not link to the previous event"
+                )
+            prev_hash = existing.event_hash
         event = sign_event(
             actor_id=actor_id,
             secret_key=secret_key,

@@ -370,6 +370,7 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                         replacement.public_key_hex != existing_actor.public_key_hex
                         or replacement.previous_public_key_hexes
                         != existing_actor.previous_public_key_hexes
+                        or replacement.roles != existing_actor.roles
                     ):
                         # Keeping the id revoked while moving its key
                         # to a fresh actor erases revocation of the

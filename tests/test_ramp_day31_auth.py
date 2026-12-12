@@ -659,3 +659,55 @@ def test_decode_value_rejects_non_json_constants_and_types():
         fieldcrypto.decode_value(b"NaN")
     with pytest.raises((TypeError, ValueError)):
         fieldcrypto.decode_value('{"a": 1}')  # type: ignore[arg-type]
+
+
+def test_previous_only_actor_events_do_not_verify():
+    registry = ActorRegistry()
+    registry.register(
+        Actor("alice", public_key_hex=None, previous_public_key_hexes=(PK_A.hex(),))
+    )
+    report = verify_chain([_event({})], registry)
+    assert not report.ok
+
+
+def test_saga_status_compensated_without_flag_when_compensation_committed(world):
+    _saga_with_failure(world)
+    # Correct compensation proposed and committed manually; the
+    # compensating flag was never set.
+    tx.propose(
+        world,
+        "a:compensate",
+        "refund",
+        {"amount": 100, "saga_id": "s1", "compensates": "a"},
+        actor="alice",
+    )
+    tx.authorize(world, "a:compensate", actor="alice")
+    key = tx.begin_execution(world, "a:compensate", actor="alice")
+    tx.record_observation(
+        world, "a:compensate", {"idempotency_key": key, "status": "done"}, actor="alice"
+    )
+    tx.verify(world, "a:compensate", lambda r, p: True, actor="alice")
+    tx.commit(world, "a:compensate", actor="alice")
+    assert sagas.get_saga(world, "s1")["compensating"] is False
+    assert sagas.saga_status(world, "s1")["overall"] == "compensated"
+
+
+def test_save_registry_cannot_rewrite_revoked_roles(world):
+    save_registry(world, _registry_with_revoked(), actor="root")
+    replacement = ActorRegistry()
+    replacement.register(Actor("root", roles={Role.ADMIN}, public_key_hex=PK_C.hex()))
+    replacement.register(
+        Actor("alice", roles={Role.ADMIN}, public_key_hex=PK_A.hex(), revoked=True)
+    )
+    with pytest.raises(PermissionDenied):
+        save_registry(world, replacement, actor="root")
+
+
+def test_sqlite_incompatible_table_fails_at_init(tmp_path):
+    path = tmp_path / "bad.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE receipts (whatever TEXT)")
+    conn.commit()
+    conn.close()
+    with pytest.raises((ValueError, RuntimeError)):
+        SqliteReceiptStore(path)
