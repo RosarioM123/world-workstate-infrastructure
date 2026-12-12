@@ -81,15 +81,41 @@ async def _read_body(
     500 (Prompt 8: an unbounded body and a 120 KB 20,000-level body
     both faulted the server before this guard).
     """
-    raw = await request.body()
-    if len(raw) > max_body_bytes:
-        return JSONResponse(
-            status_code=413,
-            content={
-                "error": "payload_too_large",
-                "detail": f"body is {len(raw)} bytes, limit is {max_body_bytes}",
-            },
-        )
+    # Reject on the declared length before reading any body bytes, so
+    # an oversized upload is refused up front; the streaming cap below
+    # covers chunked or lying clients, aborting as soon as the cap is
+    # crossed instead of buffering the whole body first.
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            declared_len = int(declared)
+        except ValueError:
+            declared_len = -1
+        if declared_len > max_body_bytes:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": "payload_too_large",
+                    "detail": (
+                        f"body is {declared_len} bytes, "
+                        f"limit is {max_body_bytes}"
+                    ),
+                },
+            )
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_body_bytes:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": "payload_too_large",
+                    "detail": f"body is over {max_body_bytes} bytes",
+                },
+            )
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     try:
         body = json.loads(raw)
     except ValueError:
@@ -143,6 +169,13 @@ def create_app(
     if api_key is not None and not isinstance(api_key, str):
         raise TypeError(
             f"api_key must be a string or None, got {type(api_key).__name__}"
+        )
+    if api_key == "":
+        # An empty key would match a missing header and silently
+        # disable authentication; fail closed at configuration time.
+        raise ValueError(
+            "api_key must not be empty: an empty key disables "
+            "authentication; pass None for no key"
         )
     if actor is not None and not isinstance(actor, str):
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
@@ -266,9 +299,21 @@ def create_app(
         """Auth + rate limit for write routes. Returns a response to short-circuit."""
         ip = _client_ip(request)
         path = request.url.path
+        # Rate limit first so failed-auth attempts count toward the
+        # write budget; otherwise key guessing is unlimited.
+        if _write_limited(ip):
+            return _deny(ip, path, 429, "rate_limited")
         if api_key is not None:
             got = request.headers.get("x-api-key", "")
-            if not hmac.compare_digest(got, api_key):
+            # Compare encoded bytes: compare_digest on str raises
+            # TypeError for non-ASCII input, turning a wrong key into
+            # a 500. Header bytes arrive latin-1 decoded; encoding
+            # both sides the same way keeps the comparison exact for
+            # the bytes the client actually sent when the configured
+            # key is ASCII, and never crashes for non-ASCII keys.
+            got_bytes = got.encode("utf-8", "surrogatepass")
+            key_bytes = api_key.encode("utf-8", "surrogatepass")
+            if not hmac.compare_digest(got_bytes, key_bytes):
                 return _deny(ip, path, 401, "provide X-API-Key")
         elif not allow_unauthenticated_writes:
             # Fail closed: no key configured and unauthenticated writes
@@ -281,8 +326,6 @@ def create_app(
                 "server has no API key configured and "
                 "unauthenticated writes are not allowed",
             )
-        if _write_limited(ip):
-            return _deny(ip, path, 429, "rate_limited")
         return None
 
     def _read_guard(request: Request) -> JSONResponse | None:
@@ -367,7 +410,10 @@ def create_app(
             return _bad_request("state must be an object")
         if not _is_str_or_null(body.get("actor")):
             return _bad_request("actor must be a string")
-        if not _is_str_or_null(body.get("note")):
+        if not isinstance(body.get("note", ""), str):
+            # note:null is not "no note" on update (resume keeps its
+            # null-means-default contract); it used to reach the core
+            # as None and 500 on the type check there.
             return _bad_request("note must be a string")
         if not _is_int_or_null(body.get("expected_version")):
             return _bad_request("expected_version must be an integer")

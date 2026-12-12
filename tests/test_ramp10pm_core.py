@@ -55,7 +55,7 @@ def test_server_non_ascii_key_and_note_null_and_auth_rate_limit(tmp_path):
     r = c.post(
         "/v1/update",
         json={"state": {"a": 1}},
-        headers={"x-api-key": "mauvais-ü".encode("utf-8").decode("latin-1")},
+        headers={"x-api-key": "mauvais-ü".encode("utf-8")},
     )
     assert r.status_code == 401
     # note:null is 400 (auth via latin-1 transported utf-8 bytes may not
