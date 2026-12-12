@@ -201,7 +201,9 @@ def _run_without_raw_recursion(fn):
 
 def test_walk_leaves_deep_state_no_recursion():
     doc = _deep_dict(5000)
-    path = ".".join(["a"] * 5000 + ["leaf"])
+    # Paths are tuples of actual keys now, not dotted strings: a
+    # literal "a.b" key must not collide with nested a -> b.
+    path = tuple(["a"] * 5000 + ["leaf"])
     result, problem = _run_without_raw_recursion(lambda: list(_walk_leaves(doc)))
     assert problem is None, "judgment walk raised a raw RecursionError"
     assert result == [(path, 1)]
@@ -210,34 +212,34 @@ def test_walk_leaves_deep_state_no_recursion():
 def test_walk_leaves_order_preserved():
     doc = {"b": [1, {"c": 2}], "a": 3, "d": {"e": [True, None]}}
     assert list(_walk_leaves(doc)) == [
-        ("b.0", 1),
-        ("b.1.c", 2),
-        ("a", 3),
-        ("d.e.0", True),
-        ("d.e.1", None),
+        (("b", 0), 1),
+        (("b", 1, "c"), 2),
+        (("a",), 3),
+        (("d", "e", 0), True),
+        (("d", "e", 1), None),
     ]
     assert list(_walk_leaves({})) == []
-    assert list(_walk_leaves(7)) == [("", 7)]
+    assert list(_walk_leaves(7)) == [((), 7)]
 
 
 def test_resolve_deep_pattern_no_recursion():
     doc = _deep_dict(5000)
     parts = ["a"] * 5000 + ["leaf"]
-    result, problem = _run_without_raw_recursion(lambda: list(_resolve(doc, parts, "")))
+    result, problem = _run_without_raw_recursion(lambda: list(_resolve(doc, parts)))
     assert problem is None, "pattern resolution raised a raw RecursionError"
-    assert result == [(".".join(parts), 1)]
+    assert result == [(tuple(parts), 1)]
 
 
 def test_resolve_order_preserved():
     doc = {"totals": {"q1": 10, "q2": -3}, "other": 1}
-    assert list(_resolve(doc, ["totals", "*"], "")) == [
-        ("totals.q1", 10),
-        ("totals.q2", -3),
+    assert list(_resolve(doc, ["totals", "*"])) == [
+        (("totals", "q1"), 10),
+        (("totals", "q2"), -3),
     ]
-    assert list(_resolve(doc, ["totals", "q2"], "")) == [("totals.q2", -3)]
-    assert list(_resolve(doc, ["missing"], "")) == []
-    assert list(_resolve({"items": [{"qty": 4}]}, ["items", "0", "qty"], "")) == [
-        ("items.0.qty", 4)
+    assert list(_resolve(doc, ["totals", "q2"])) == [(("totals", "q2"), -3)]
+    assert list(_resolve(doc, ["missing"])) == []
+    assert list(_resolve({"items": [{"qty": 4}]}, ["items", "0", "qty"])) == [
+        (("items", 0, "qty"), 4)
     ]
 
 

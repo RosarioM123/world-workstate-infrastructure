@@ -11,6 +11,7 @@ helpers apply to every matching leaf in the document.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterator
 from typing import Any
@@ -29,15 +30,38 @@ __all__ = [
 ]
 
 
-def _resolve(doc: Any, parts: list[str], prefix: str) -> Iterator[tuple[str, Any]]:
-    """Yield (dotted_path, value) for a path pattern over ``doc``.
+# Paths are carried internally as tuples of actual keys/indices, never
+# as dotted strings: a literal key "a.b" and the nested path a -> b
+# produce the same dotted string, so re-resolving a dotted string
+# against the old state (or keying a dict by it) let a literal dotted
+# key bypass monotonic/type_stable and hid changes from
+# immutable_fields/respect_locks. Dotted strings are display only.
+_Path = tuple[Any, ...]
+_MISSING: Any = object()
+
+
+def _display(path: _Path) -> str:
+    return ".".join(str(part) for part in path)
+
+
+def _is_index_part(part: str) -> bool:
+    # Only ASCII digits are list indices. Unicode digits (superscript
+    # two, Arabic-Indic digits) are dict keys; str.isdigit() accepts
+    # them and int() then raises or misparses. The length cap keeps a
+    # thousands-of-digits part from tripping int conversion limits; no
+    # in-memory list is that long.
+    return part.isascii() and part.isdigit() and len(part) <= 18
+
+
+def _resolve(doc: Any, parts: list[str]) -> Iterator[tuple[_Path, Any]]:
+    """Yield (tuple_path, value) for a path pattern over ``doc``.
 
     Iterative (explicit stack, Day 28): the recursive form consumed
     one Python frame per pattern part, so a pattern with thousands of
     parts tripped the recursion limit. Yield order is unchanged:
     depth-first, dict insertion order, list order.
     """
-    stack: list[tuple[Any, int, str]] = [(doc, 0, prefix)]
+    stack: list[tuple[Any, int, _Path]] = [(doc, 0, ())]
     while stack:
         node, index, pfx = stack.pop()
         if index == len(parts):
@@ -52,18 +76,15 @@ def _resolve(doc: Any, parts: list[str], prefix: str) -> Iterator[tuple[str, Any
             else:
                 children = []
             for key, value in reversed(children):
-                child = f"{pfx}.{key}" if pfx else str(key)
-                stack.append((value, index + 1, child))
+                stack.append((value, index + 1, pfx + (key,)))
         elif isinstance(node, dict) and head in node:
-            child = f"{pfx}.{head}" if pfx else head
-            stack.append((node[head], index + 1, child))
-        elif isinstance(node, list) and head.isdigit() and int(head) < len(node):
-            child = f"{pfx}.{head}" if pfx else head
-            stack.append((node[int(head)], index + 1, child))
+            stack.append((node[head], index + 1, pfx + (head,)))
+        elif isinstance(node, list) and _is_index_part(head) and int(head) < len(node):
+            stack.append((node[int(head)], index + 1, pfx + (int(head),)))
 
 
-def _walk_leaves(doc: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
-    """Yield (dotted_path, value) for every leaf in ``doc``.
+def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
+    """Yield (tuple_path, value) for every leaf in ``doc``.
 
     Iterative (explicit stack, Day 28): the recursive form consumed
     one Python frame per document level, so judging a state nested
@@ -71,27 +92,74 @@ def _walk_leaves(doc: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
     the state itself parses and stores fine. Yield order is
     unchanged: depth-first, dict insertion order, list order.
     """
-    stack: list[tuple[Any, str]] = [(doc, prefix)]
+    stack: list[tuple[Any, _Path]] = [(doc, ())]
     while stack:
         node, pfx = stack.pop()
         if isinstance(node, dict):
             for key in reversed(list(node.keys())):
-                child = f"{pfx}.{key}" if pfx else str(key)
-                stack.append((node[key], child))
+                stack.append((node[key], pfx + (key,)))
         elif isinstance(node, list):
             for i in reversed(range(len(node))):
-                child = f"{pfx}.{i}" if pfx else str(i)
-                stack.append((node[i], child))
+                stack.append((node[i], pfx + (i,)))
         else:
             yield pfx, node
 
 
-def _targets(new: dict[str, Any], paths: tuple[str, ...]) -> Iterator[tuple[str, Any]]:
+def _targets(new: dict[str, Any], paths: tuple[str, ...]) -> Iterator[tuple[_Path, Any]]:
     if not paths:
         yield from _walk_leaves(new)
     else:
         for pattern in paths:
-            yield from _resolve(new, pattern.split("."), "")
+            yield from _resolve(new, pattern.split("."))
+
+
+def _lookup(doc: Any, path: _Path) -> Any:
+    """Value at an exact tuple path in ``doc``, or _MISSING.
+
+    An int element came from a list index; in the other document it
+    also matches a numeric string dict key (the dotted notation
+    "a.0" names both), and vice versa for a digit string element.
+    Literal dotted keys stay literal: ("a.b",) never resolves as
+    ("a", "b").
+    """
+    cur = doc
+    for part in path:
+        if isinstance(cur, dict):
+            if part in cur:
+                cur = cur[part]
+            elif isinstance(part, int) and str(part) in cur:
+                cur = cur[str(part)]
+            else:
+                return _MISSING
+        elif isinstance(cur, list):
+            if isinstance(part, int):
+                idx = part
+            elif isinstance(part, str) and _is_index_part(part):
+                idx = int(part)
+            else:
+                return _MISSING
+            if idx < 0 or idx >= len(cur):
+                return _MISSING
+            cur = cur[idx]
+        else:
+            return _MISSING
+    return cur
+
+
+def _canon_equal(a: Any, b: Any) -> bool:
+    """Canonical-JSON equality: 1, True, and 1.0 are distinct values.
+
+    Plain ``==`` equates them, so a type-changing edit was invisible
+    to immutable_fields/respect_locks. JSON text distinguishes them.
+    """
+    if a is b:
+        return True
+    try:
+        return json.dumps(
+            a, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ) == json.dumps(b, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return type(a) is type(b) and a == b
 
 
 def _is_number(value: Any) -> bool:
@@ -114,7 +182,7 @@ def no_negative(*paths: str) -> Invariant:
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, value in _targets(new, paths):
             if _is_number(value) and value < 0:
-                raise InvariantViolation(f"no_negative: {path} = {value}")
+                raise InvariantViolation(f"no_negative: {_display(path)} = {value}")
 
     return check
 
@@ -133,16 +201,15 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
         for path, new_value in _targets(new, paths):
             if not _is_number(new_value):
                 continue
-            hits = list(_resolve(old, path.split("."), ""))
-            if not hits:
+            old_value = _lookup(old, path)
+            if old_value is _MISSING:
                 continue  # first write always passes
-            old_value = hits[0][1]
             if not _is_number(old_value):
                 continue  # was not numeric: nothing to compare
             ok = new_value > old_value if strict else new_value >= old_value
             if not ok:
                 raise InvariantViolation(
-                    f"monotonic: {path} went {old_value} -> {new_value}"
+                    f"monotonic: {_display(path)} went {old_value} -> {new_value}"
                 )
 
     return check
@@ -160,13 +227,12 @@ def type_stable(*paths: str) -> Invariant:
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
-            hits = list(_resolve(old, path.split("."), ""))
-            if not hits:
+            old_value = _lookup(old, path)
+            if old_value is _MISSING:
                 continue  # first write fixes the type
-            old_value = hits[0][1]
             if _kind(new_value) != _kind(old_value):
                 raise InvariantViolation(
-                    f"type_stable: {path} changed "
+                    f"type_stable: {_display(path)} changed "
                     f"{_kind(old_value)} -> {_kind(new_value)}"
                 )
 
@@ -199,16 +265,16 @@ def immutable_fields(*paths: str) -> Invariant:
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for pattern in paths:
-            old_vals = dict(_resolve(old, pattern.split("."), ""))
-            new_vals = dict(_resolve(new, pattern.split("."), ""))
+            old_vals = dict(_resolve(old, pattern.split(".")))
+            new_vals = dict(_resolve(new, pattern.split(".")))
             for path, old_value in old_vals.items():
                 if path not in new_vals:
                     raise InvariantViolation(
-                        f"immutable_fields: {path} removed after being set"
+                        f"immutable_fields: {_display(path)} removed after being set"
                     )
-                if new_vals[path] != old_value:
+                if not _canon_equal(new_vals[path], old_value):
                     raise InvariantViolation(
-                        f"immutable_fields: {path} changed after being set"
+                        f"immutable_fields: {_display(path)} changed after being set"
                     )
 
     return check
@@ -220,8 +286,13 @@ def finite_numbers(*paths: str) -> Invariant:
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, value in _targets(new, paths):
-            if _is_number(value) and not math.isfinite(value):
-                raise InvariantViolation(f"finite_numbers: {path} = {value}")
+            # Ints are always finite; math.isfinite converts to float
+            # and overflows on huge ints (10**400) with a raw
+            # OverflowError and no REJECTED row.
+            if isinstance(value, float) and not math.isfinite(value):
+                raise InvariantViolation(
+                    f"finite_numbers: {_display(path)} = {value}"
+                )
 
     return check
 
@@ -232,7 +303,7 @@ def require_keys(*paths: str) -> Invariant:
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for pattern in paths:
-            if not any(True for _ in _resolve(new, pattern.split("."), "")):
+            if not any(True for _ in _resolve(new, pattern.split("."))):
                 raise InvariantViolation(f"require_keys: missing {pattern}")
 
     return check
@@ -259,16 +330,16 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
         for pattern in locked:
             if not isinstance(pattern, str):
                 continue
-            old_vals = dict(_resolve(old, pattern.split("."), ""))
-            new_vals = dict(_resolve(new, pattern.split("."), ""))
+            old_vals = dict(_resolve(old, pattern.split(".")))
+            new_vals = dict(_resolve(new, pattern.split(".")))
             for path, old_value in old_vals.items():
                 if path not in new_vals:
                     raise InvariantViolation(
-                        f"respect_locks: {path} removed while locked"
+                        f"respect_locks: {_display(path)} removed while locked"
                     )
-                if new_vals[path] != old_value:
+                if not _canon_equal(new_vals[path], old_value):
                     raise InvariantViolation(
-                        f"respect_locks: {path} changed while locked"
+                        f"respect_locks: {_display(path)} changed while locked"
                     )
 
     return check
