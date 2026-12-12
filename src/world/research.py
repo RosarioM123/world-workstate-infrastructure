@@ -95,11 +95,30 @@ def new_research_project(
     bull and bear cases are assumptions whose text names the case.
     ``valuation`` is ``(claim, source)`` for the valuation artifact;
     the source is a reference to the file, not the file itself.
-    ``tasks`` are used as given, so callers set owners and
-    ``serves`` links on them.
+    ``tasks`` are deep-copied, so later caller mutation of a task
+    cannot rewrite the project state; callers set owners and
+    ``serves`` links on them before passing them in.
     """
     _require_str(company, "company")
     _require_str(objective, "objective")
+    _require_str(thesis, "thesis")
+    _require_str(thesis_rationale, "thesis_rationale")
+    _require_str(bull_case, "bull_case")
+    _require_str(bear_case, "bear_case")
+    if not company.strip():
+        raise ValueError("company must not be empty")
+    if not thesis.strip():
+        raise ValueError("thesis must not be empty")
+    if tasks is not None:
+        if isinstance(tasks, (str, bytes)) or not isinstance(tasks, (list, tuple)):
+            raise TypeError(
+                f"tasks must be a list or tuple of Task, got {type(tasks).__name__}"
+            )
+        for task in tasks:
+            if not isinstance(task, Task):
+                raise TypeError(
+                    f"tasks entries must be Task instances, got {type(task).__name__}"
+                )
     if research_questions is not None:
         if isinstance(research_questions, (str, bytes)) or not isinstance(
             research_questions, (list, tuple)
@@ -150,7 +169,7 @@ def new_research_project(
             Assumption(text=f"Bull case: {bull_case}", id=BULL_CASE_ID),
             Assumption(text=f"Bear case: {bear_case}", id=BEAR_CASE_ID),
         ],
-        tasks=list(tasks or []),
+        tasks=deepcopy(list(tasks or [])),
     )
 
 
@@ -163,10 +182,15 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
     unknown id and ValueError when the decision is not proposed:
     only a proposed decision can be approved, so an already
     accepted, superseded, or reversed decision is never silently
-    re-approved.
+    re-approved. An empty id raises KeyError (it would otherwise
+    match an anonymous decision), and a proposed decision with an
+    already accepted successor cannot be approved into a second
+    accepted revision.
     """
     _require_state(state)
     _require_str(decision_id, "decision_id")
+    if not decision_id:
+        raise KeyError("no decision with an empty id can be approved")
     out = deepcopy(state)
     match = next((d for d in out.decisions if d.id == decision_id), None)
     if match is None:
@@ -176,6 +200,20 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             f"decision {decision_id!r} is {match.status!r}, not proposed: "
             "only a proposed decision can be approved"
         )
+    accepted_successor = next(
+        (
+            d
+            for d in out.decisions
+            if d.supersedes == decision_id and d.status == "accepted"
+        ),
+        None,
+    )
+    if accepted_successor is not None:
+        raise ValueError(
+            f"decision {decision_id!r} already has an accepted successor "
+            f"{accepted_successor.id!r}: approving it would leave two "
+            "accepted decisions in one revision chain"
+        )
     match.status = "accepted"
     return out
 
@@ -183,58 +221,15 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
 def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     """Support status of one live decision in a state.
 
-    Mirrors :func:`world.provenance.unsupported_conclusions` over a
-    single state snapshot instead of a loaded world: ``"supported"``,
-    ``"no_evidence"``, ``"evidence_missing"``,
-    ``"evidence_challenged"``, or
-    ``"weakened_by_invalidated_assumption"``. Non-live decisions
-    (superseded, reversed) are not judged here; callers skip them.
+    Delegates to :func:`world.provenance._support_status`, the single
+    source of truth behind ``unsupported_conclusions``, so the
+    research report and the provenance query cannot diverge. (They
+    did: this module once carried its own copy that ignored claim
+    status, verification, and stance.)
     """
-    from .provenance import _challenged_evidence
+    from .provenance import _support_status as _provenance_support_status
 
-    claims_by_id = {c.id: c for c in state.claims if c.id}
-    cited: list[str] = list(decision.evidence_ids)
-    for cid in decision.claim_ids:
-        claim = claims_by_id.get(cid)
-        if claim is not None:
-            cited.extend(claim.evidence_ids)
-    if not cited:
-        return "no_evidence", "decision cites no evidence"
-    evidence_ids = {e.id for e in state.evidence if e.id}
-    missing: list[str] = []
-    for eid in cited:
-        if eid not in evidence_ids and eid not in missing:
-            missing.append(eid)
-    if missing:
-        return (
-            "evidence_missing",
-            "cited evidence no longer in state: " + ", ".join(missing),
-        )
-    challenged_map = _challenged_evidence(state)
-    challenged = [
-        f"{eid} (contradicted by {challenger} on claim {claim_id})"
-        for eid in dict.fromkeys(cited)
-        if (hit := challenged_map.get(eid)) is not None
-        for challenger, claim_id in [hit]
-    ]
-    if challenged:
-        return (
-            "evidence_challenged",
-            "cited evidence is contradicted: " + "; ".join(challenged),
-        )
-    invalidated = {
-        a.validated_by
-        for a in state.assumptions
-        if a.status == "invalidated" and a.validated_by
-    }
-    weakened = [eid for eid in decision.evidence_ids if eid in invalidated]
-    if weakened:
-        return (
-            "weakened_by_invalidated_assumption",
-            "cited evidence validated an assumption that is now "
-            "invalidated: " + ", ".join(weakened),
-        )
-    return "supported", ""
+    return _provenance_support_status(state, decision)
 
 
 def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
@@ -281,53 +276,24 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
 def affected_by_evidence(state: AgentState, evidence_id: str) -> dict[str, list[Any]]:
     """Everything one new evidence item affects, in this state.
 
-    Directly affected: decisions citing the evidence id, and
-    assumptions it validated. Then the effect spreads along the
-    links the state already records: decisions superseding an
-    affected decision, tasks serving any affected decision or
-    assumption, tasks depending on an affected task, and subtasks
-    of an affected task. Each list is in state order, with no
-    duplicates. Raises KeyError when no evidence item in the state
-    carries the id: flagging an unknown item would silently report
-    nothing affected.
+    Delegates to :func:`world.impact.impact_of_evidence`, the
+    generalized blast-radius query, and returns its decisions,
+    assumptions, and tasks. The pilot version walked only direct
+    citations and missed every claim-mediated effect: a decision
+    resting on a claim that cites the evidence, and tasks serving
+    that claim, read as unaffected. Each list is in state order,
+    with no duplicates. Raises KeyError when no evidence item in
+    the state carries the id (an empty id included): flagging an
+    unknown item would silently report nothing affected.
 
     The caller decides what to do with the flag: this function
     reports the blast radius, it does not change any status.
     """
-    _require_state(state)
-    _require_str(evidence_id, "evidence_id")
-    if not any(e.id == evidence_id for e in state.evidence):
-        raise KeyError(f"no evidence with id {evidence_id!r} in this state")
+    from .impact import impact_of_evidence
 
-    affected_decisions: set[str] = {
-        d.id for d in state.decisions if evidence_id in d.evidence_ids
-    }
-    affected_assumptions: set[str] = {
-        a.id for a in state.assumptions if a.validated_by == evidence_id
-    }
-    changed = True
-    while changed:
-        changed = False
-        for d in state.decisions:
-            if d.supersedes in affected_decisions and d.id not in affected_decisions:
-                affected_decisions.add(d.id)
-                changed = True
-    affected_tasks: set[str] = {
-        t.id
-        for t in state.tasks
-        if t.id and set(t.serves) & (affected_decisions | affected_assumptions)
-    }
-    changed = True
-    while changed:
-        changed = False
-        for t in state.tasks:
-            if not t.id or t.id in affected_tasks:
-                continue
-            if set(t.depends_on) & affected_tasks or t.parent_id in affected_tasks:
-                affected_tasks.add(t.id)
-                changed = True
+    impact = impact_of_evidence(state, evidence_id)
     return {
-        "decisions": [d for d in state.decisions if d.id in affected_decisions],
-        "assumptions": [a for a in state.assumptions if a.id in affected_assumptions],
-        "tasks": [t for t in state.tasks if t.id in affected_tasks],
+        "decisions": impact["decisions"],
+        "assumptions": impact["assumptions"],
+        "tasks": impact["tasks"],
     }
