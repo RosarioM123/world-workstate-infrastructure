@@ -875,7 +875,7 @@ def _require_roundtrip(state: AgentState) -> None:
         AgentState.from_dict(state.to_dict())
     except (ValueError, TypeError):
         raise
-    except Exception as exc:  # AttributeError, RecursionError, KeyError...
+    except (AttributeError, KeyError, RecursionError) as exc:
         raise TypeError(
             f"state does not roundtrip through its stored form: {exc}"
         ) from None
@@ -1771,8 +1771,10 @@ def render_packet_text(packet: dict[str, Any]) -> str:
 
     lines = [
         f"WORLD continuation packet ({packet.get('format', PACKET_FORMAT)})",
-        f"World: {packet.get('world', '')} "
-        f"(state version {packet.get('state_version', '?')})",
+        (
+            f"World: {packet.get('world', '')} "
+            f"(state version {packet.get('state_version', '?')})"
+        ),
         f"Objective: {packet.get('objective', '')}",
         "Completed work:",
     ]
