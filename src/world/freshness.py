@@ -118,9 +118,14 @@ def reverification_triggers(
 
     def assess(cited: list[str]) -> tuple[str, list[str], list[str]] | None:
         """(reason, supporting, missing) or None when support is fresh."""
-        missing = [eid for eid in cited if eid not in freshness]
+        # Deduplicated in citation order: a doubled citation is one
+        # piece of support, and trigger rows must not repeat ids.
+        unique_cited = list(dict.fromkeys(cited))
+        missing = [eid for eid in unique_cited if eid not in freshness]
         supporting = [
-            eid for eid in cited if eid in freshness and stance.get(eid) == "supports"
+            eid
+            for eid in unique_cited
+            if eid in freshness and stance.get(eid) == "supports"
         ]
         if missing:
             # A citation to evidence that does not exist is the
@@ -176,11 +181,26 @@ def reverification_triggers(
         cited = list(decision.evidence_ids) + claim_cited
         if not cited and not decision.claim_ids:
             continue  # no recorded basis at all; support checks own that
+        missing_claim_ids = list(
+            dict.fromkeys(
+                cid for cid in decision.claim_ids if cid not in claims_by_id
+            )
+        )
         verdict = assess(cited)
+        if verdict is None and missing_claim_ids:
+            # Fresh direct evidence does not cover a cited claim
+            # that no longer exists; the basis is partly missing.
+            supporting = [
+                eid
+                for eid in dict.fromkeys(cited)
+                if eid in freshness and stance.get(eid) == "supports"
+            ]
+            verdict = ("cited claim missing", supporting, [])
         if verdict is None:
             continue
         if (
-            not decision.evidence_ids
+            not missing_claim_ids
+            and not decision.evidence_ids
             and live_claims
             and all(claim.id in triggered_claim_ids for claim in live_claims)
         ):
@@ -199,6 +219,8 @@ def reverification_triggers(
         }
         if missing:
             trigger["missing_evidence_ids"] = missing
+        if missing_claim_ids:
+            trigger["missing_claim_ids"] = missing_claim_ids
         triggers.append(trigger)
     from .provenance import _challenged_evidence
 
