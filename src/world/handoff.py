@@ -1639,6 +1639,41 @@ def packet_from_state(
         raise TypeError(f"world_name must be a string, got {type(world_name).__name__}")
     if now is not None and not isinstance(now, datetime):
         raise TypeError(f"now must be a datetime or None, got {type(now).__name__}")
+    if state_version < 0:
+        raise ValueError(f"state_version must be nonnegative, got {state_version}")
+    if rejected is not None:
+        if isinstance(rejected, (str, bytes)) or not isinstance(
+            rejected, (list, tuple)
+        ):
+            raise TypeError(
+                f"rejected must be a list of rows, got {type(rejected).__name__}"
+            )
+        for row in rejected:
+            if not isinstance(row, dict):
+                raise TypeError(
+                    f"rejected rows must be dicts, got {type(row).__name__}"
+                )
+            seq = row.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int):
+                raise ValueError(
+                    f"rejected row seq must be an int, got {seq!r}"
+                )
+            for field_name in ("actor", "note"):
+                if field_name in row and not isinstance(row[field_name], str):
+                    raise TypeError(f"rejected row {field_name} must be a string")
+    if transactions is not None:
+        if isinstance(transactions, (str, bytes)) or not isinstance(
+            transactions, (list, tuple)
+        ):
+            raise TypeError(
+                "transactions must be a list of records, got "
+                f"{type(transactions).__name__}"
+            )
+        for tx in transactions:
+            if not isinstance(tx, dict):
+                raise TypeError(
+                    f"transaction records must be dicts, got {type(tx).__name__}"
+                )
     completed: list[dict[str, Any]] = [
         {"kind": "task", "id": t.id, "title": t.title, "owner": t.owner}
         for t in state.tasks
@@ -1856,9 +1891,51 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if not isinstance(packet, dict):
         raise TypeError(f"packet must be a dict, got {type(packet).__name__}")
 
+    _STRING_SECTIONS = {
+        "unresolved_questions",
+        "stale_evidence",
+        "next_actions",
+    }
+
     def items(key: str) -> list[Any]:
-        value = packet.get(key) or []
-        return value if isinstance(value, list) else []
+        value = packet.get(key)
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise TypeError(
+                f"packet section {key!r} must be a list, "
+                f"got {type(value).__name__}"
+            )
+        for entry in value:
+            if key in _STRING_SECTIONS:
+                if not isinstance(entry, str):
+                    raise TypeError(
+                        f"packet section {key!r} entries must be strings, "
+                        f"got {type(entry).__name__}"
+                    )
+            elif not isinstance(entry, dict):
+                raise TypeError(
+                    f"packet section {key!r} entries must be dicts, "
+                    f"got {type(entry).__name__}"
+                )
+            else:
+                for list_field in (
+                    "depends_on",
+                    "serves",
+                    "evidence_ids",
+                    "claim_ids",
+                ):
+                    field_value = entry.get(list_field)
+                    if field_value is None:
+                        continue
+                    if not isinstance(field_value, list) or not all(
+                        isinstance(v, str) for v in field_value
+                    ):
+                        raise TypeError(
+                            f"packet {key!r} entry {list_field!r} must be "
+                            "a list of strings"
+                        )
+        return value
 
     lines = [
         f"WORLD continuation packet ({packet.get('format', PACKET_FORMAT)})",
