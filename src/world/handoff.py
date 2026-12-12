@@ -171,6 +171,28 @@ def _require_str_list(value: Any, field_name: str) -> list[str]:
     return list(value)
 
 
+
+def _check_record_keys(
+    cls: type, data: dict[str, Any], label: str, required: tuple[str, ...] = ()
+) -> None:
+    """Reject unknown or missing keys in a stored record.
+
+    Silently dropping an unknown key loses links and stances to a
+    typo (``evidence_id`` for ``evidence_ids`` loaded as no
+    evidence at all); a missing required key used to surface as a
+    bare KeyError far from the malformed record.
+    """
+    from dataclasses import fields as _fields
+
+    allowed = {f.name for f in _fields(cls)}  # type: ignore[arg-type]
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise ValueError(f"{label} record has unknown keys {unknown}")
+    missing = [key for key in required if key not in data]
+    if missing:
+        raise ValueError(f"{label} record is missing {missing}")
+
+
 @dataclass
 class Source:
     """A first-class source a claim or evidence item rests on.
@@ -210,6 +232,7 @@ class Source:
     def from_dict(cls, data: dict[str, Any]) -> Source:
         if not isinstance(data, dict):
             raise TypeError(f"source must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "source", ("reference",))
         return cls(
             reference=data["reference"],
             id=data.get("id", ""),
@@ -285,6 +308,7 @@ class Claim:
     def from_dict(cls, data: dict[str, Any]) -> Claim:
         if not isinstance(data, dict):
             raise TypeError(f"claim must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "claim", ("text",))
         return cls(
             text=data["text"],
             id=data.get("id", ""),
@@ -345,6 +369,7 @@ class Decision:
     def from_dict(cls, data: dict[str, Any]) -> Decision:
         if not isinstance(data, dict):
             raise TypeError(f"decision must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "decision", ("text",))
         return cls(
             text=data["text"],
             rationale=data.get("rationale", ""),
@@ -400,6 +425,7 @@ class Evidence:
     stance: str = "supports"
     observed_at: str = ""
     valid_until: str = ""
+    challenges: str | None = None
 
     def __post_init__(self) -> None:
         _require_str_field(self.claim, "claim")
@@ -413,6 +439,9 @@ class Evidence:
                 f"invalid evidence stance {self.stance!r}: "
                 f"use one of {', '.join(EVIDENCE_STANCES)}"
             )
+        _require_optional_str_field(self.challenges, "challenges")
+        if self.challenges is not None and self.stance != "contradicts":
+            raise ValueError("only contradicts-stance evidence can challenge")
         _require_str_field(self.observed_at, "observed_at")
         _require_str_field(self.valid_until, "valid_until")
         observed = _parse_timestamp(self.observed_at, "observed_at")
@@ -427,6 +456,7 @@ class Evidence:
     def from_dict(cls, data: dict[str, Any]) -> Evidence:
         if not isinstance(data, dict):
             raise TypeError(f"evidence must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "evidence", ("claim",))
         return cls(
             claim=data["claim"],
             source=data.get("source", ""),
@@ -436,6 +466,7 @@ class Evidence:
             stance=data.get("stance", "supports"),
             observed_at=data.get("observed_at", ""),
             valid_until=data.get("valid_until", ""),
+            challenges=data.get("challenges"),
         )
 
 
@@ -482,6 +513,7 @@ class Assumption:
     def from_dict(cls, data: dict[str, Any]) -> Assumption:
         if not isinstance(data, dict):
             raise TypeError(f"assumption must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "assumption", ("text",))
         return cls(
             text=data["text"],
             id=data.get("id", ""),
@@ -558,6 +590,7 @@ class Task:
     def from_dict(cls, data: dict[str, Any]) -> Task:
         if not isinstance(data, dict):
             raise TypeError(f"task must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "task", ("title",))
         # No str() coercion: a malformed packet (int id, bare string
         # depends_on) must fail in __post_init__ with a clear type
         # error, not be silently reinterpreted.
@@ -605,6 +638,7 @@ class Artifact:
     def from_dict(cls, data: dict[str, Any]) -> Artifact:
         if not isinstance(data, dict):
             raise TypeError(f"artifact must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "artifact", ("location",))
         return cls(
             location=data["location"],
             id=data.get("id", ""),
@@ -671,6 +705,9 @@ class VerificationResult:
             raise TypeError(
                 f"verification result must be a dict, got {type(data).__name__}"
             )
+        _check_record_keys(
+            cls, data, "verification result", ("subject_id", "check", "outcome")
+        )
         return cls(
             subject_id=data["subject_id"],
             check=data["check"],
@@ -750,6 +787,7 @@ class AgentState:
     def from_dict(cls, data: dict[str, Any]) -> AgentState:
         if not isinstance(data, dict):
             raise TypeError(f"handoff state must be a dict, got {type(data).__name__}")
+        _check_record_keys(cls, data, "handoff state")
         try:
             objective = data["objective"]
         except KeyError:
@@ -1115,8 +1153,11 @@ def project_state(state: AgentState) -> AgentState:
       the same way;
     - evidence is kept when an included full decision references it
       in ``evidence_ids``, when an included full assumption names it
-      in ``validated_by``, or when it has no id (anonymous evidence
-      cannot be reference-counted, so it is never silently dropped);
+      in ``validated_by``, when any claim cites it (claims pass
+      through in full, so dropping their evidence would manufacture
+      a dangling citation and a false missing-evidence alarm), or
+      when it has no id (anonymous evidence cannot be
+      reference-counted, so it is never silently dropped);
     - tasks marked ``"done"`` or ``"dropped"`` are compacted the
       same way (one-line title; ``id``, ``status``, ``owner``,
       ``parent_id``, and ``depends_on`` are kept); all other tasks
@@ -1165,6 +1206,8 @@ def project_state(state: AgentState) -> AgentState:
             assumptions.append(deepcopy(a))
             if a.validated_by:
                 referenced.add(a.validated_by)
+    for c in state.claims:
+        referenced.update(c.evidence_ids)
     evidence = [deepcopy(e) for e in state.evidence if not e.id or e.id in referenced]
     tasks: list[Task] = []
     for t in state.tasks:
