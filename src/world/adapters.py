@@ -132,12 +132,38 @@ def _mutate_section(
     ) from last_error
 
 
+def _configurable(config: dict[str, Any]) -> dict[str, Any]:
+    """The configurable mapping of a config, with clean type errors.
+
+    A non-dict configurable used to raise a raw AttributeError from
+    .get, and a non-dict config was silently treated as empty.
+    """
+    if not isinstance(config, dict):
+        raise TypeError(f"config must be a dict, got {type(config).__name__}")
+    configurable = config.get("configurable", {})
+    if not isinstance(configurable, dict):
+        raise TypeError(
+            f"config configurable must be a dict, got {type(configurable).__name__}"
+        )
+    return configurable
+
+
 def _thread_id(config: dict[str, Any]) -> str:
-    configurable = config.get("configurable", {}) if isinstance(config, dict) else {}
-    thread_id = configurable.get("thread_id")
+    thread_id = _configurable(config).get("thread_id")
     if not isinstance(thread_id, str) or not thread_id:
         raise ValueError("config must carry configurable.thread_id")
     return thread_id
+
+
+def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
+    if not isinstance(records, list):
+        raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(
+            record.get("checkpoint"), dict
+        ):
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+    return records
 
 
 class LangGraphCheckpointer:
@@ -159,12 +185,15 @@ class LangGraphCheckpointer:
             raise TypeError("checkpoint must be a dict")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be a dict or None")
-        if new_versions is not None:
+        stored_versions = (
             _strict_json_copy(new_versions, "new_versions")
+            if new_versions is not None
+            else {}
+        )
         # The parent is the checkpoint named in config, recorded
         # at put time. Deriving it from list position rewired
         # lineage whenever a branch was written after a sibling.
-        config_parent = config.get("configurable", {}).get("checkpoint_id")
+        config_parent = _configurable(config).get("checkpoint_id")
         if config_parent is not None:
             _require_id(config_parent, "config checkpoint_id")
         stored = _strict_json_copy(checkpoint, "checkpoint")
@@ -178,11 +207,24 @@ class LangGraphCheckpointer:
         record = {
             "checkpoint": stored,
             "metadata": _strict_json_copy(metadata or {}, "metadata"),
+            # new_versions was validated then discarded; store it so
+            # get_tuple/list can return what the caller handed over.
+            "new_versions": stored_versions,
             "parent_checkpoint_id": config_parent,
         }
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
-            records = section.setdefault(thread_id, [])
+            records = _validate_records(section.setdefault(thread_id, []), thread_id)
+            if config_parent is not None and all(
+                existing["checkpoint"].get("id") != config_parent
+                for existing in records
+            ):
+                # A parent that does not exist in this thread is a
+                # lineage lie; refuse instead of recording a ghost.
+                raise ValueError(
+                    f"parent checkpoint {config_parent!r} does not exist "
+                    f"in thread {thread_id!r}"
+                )
             for index, existing in enumerate(records):
                 if existing["checkpoint"].get("id") == checkpoint_id:
                     # Re-put of an existing id updates in place.
@@ -223,15 +265,7 @@ class LangGraphCheckpointer:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
             raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
-        records = section.get(thread_id, [])
-        if not isinstance(records, list):
-            raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
-        for record in records:
-            if not isinstance(record, dict) or not isinstance(
-                record.get("checkpoint"), dict
-            ):
-                raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
-        return records
+        return _validate_records(section.get(thread_id, []), thread_id)
 
     def _tuple(
         self, thread_id: str, records: list[dict[str, Any]], index: int
@@ -259,6 +293,7 @@ class LangGraphCheckpointer:
             },
             "checkpoint": _deepcopy_state(record["checkpoint"]),
             "metadata": _deepcopy_state(record.get("metadata", {})),
+            "new_versions": _deepcopy_state(record.get("new_versions", {})),
             "parent_config": parent_config,
         }
 
@@ -267,7 +302,9 @@ class LangGraphCheckpointer:
         records = self._records(thread_id)
         if not records:
             return None
-        wanted = config.get("configurable", {}).get("checkpoint_id")
+        wanted = _configurable(config).get("checkpoint_id")
+        if wanted is not None:
+            _require_id(wanted, "config checkpoint_id")
         if wanted is None:
             return self._tuple(thread_id, records, len(records) - 1)
         for index, record in enumerate(records):
@@ -289,7 +326,13 @@ class LangGraphCheckpointer:
             raise TypeError("limit must be a nonnegative int or None")
         if config is None:
             section = self._world.state().get(_CHECKPOINT_KEY, {})
-            thread_ids = sorted(section) if isinstance(section, dict) else []
+            if not isinstance(section, dict):
+                # Same clean error as the per-thread path; a corrupt
+                # section used to read as an empty listing here.
+                raise TypeError(
+                    f"document key {_CHECKPOINT_KEY!r} is not a mapping"
+                )
+            thread_ids = sorted(section)
         else:
             thread_ids = [_thread_id(config)]
 
