@@ -189,11 +189,29 @@ class ActorRegistry:
 
     _actors: dict[str, Actor] = field(default_factory=dict)
 
+    def _key_owner(self, key: str, *, excluding: str | None = None) -> str | None:
+        for other in self._actors.values():
+            if other.actor_id == excluding:
+                continue
+            if key in other.all_public_key_hexes:
+                return other.actor_id
+        return None
+
     def register(self, actor: Actor) -> Actor:
         if not isinstance(actor, Actor):
             raise TypeError("register expects an Actor")
         if actor.actor_id in self._actors:
             raise ValueError(f"actor {actor.actor_id!r} already registered")
+        # One key, one actor: a key bound to two identities makes
+        # attribution ambiguous and revocation meaningless, since
+        # the same key stays valid under the other name.
+        for key in actor.all_public_key_hexes:
+            owner = self._key_owner(key)
+            if owner is not None:
+                raise ValueError(
+                    f"public key already bound to actor {owner!r}; "
+                    "a key cannot identify two actors"
+                )
         self._actors[actor.actor_id] = actor
         return actor
 
@@ -236,6 +254,12 @@ class ActorRegistry:
             raise ValueError("new key is already the current key")
         if new_key in actor.previous_public_key_hexes:
             raise ValueError("new key was already used and retired")
+        owner = self._key_owner(new_key, excluding=actor_id)
+        if owner is not None:
+            raise ValueError(
+                f"new key is already bound to actor {owner!r}; "
+                "a key cannot identify two actors"
+            )
         previous = actor.previous_public_key_hexes
         if actor.public_key_hex is not None:
             previous = (*previous, actor.public_key_hex)
