@@ -87,6 +87,19 @@ def _require_strict_json(receipt: dict[str, Any]) -> None:
             )
 
 
+def _canonical(receipt: dict[str, Any]) -> str:
+    """Canonical JSON body; the identity a receipt conflict checks.
+
+    Python equality conflates 1, True, and 1.0, so a replayed
+    receipt with amt=True used to pass as identical to amt=1.
+    Canonical JSON keeps those distinct, matching what SQLite
+    actually stores.
+    """
+    return json.dumps(
+        receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+
+
 def _validate_prune_timestamp(timestamp: Any) -> float:
     if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
         raise TypeError("prune timestamp must be a number")
@@ -129,7 +142,7 @@ class InMemoryReceiptStore:
         with self._lock:
             existing = self._receipts.get(key)
             if existing is not None:
-                if existing[0] != receipt:
+                if _canonical(existing[0]) != _canonical(receipt):
                     raise ReceiptConflictError(
                         f"conflicting receipt for idempotency key {key!r}; "
                         "original preserved"
@@ -199,9 +212,7 @@ class SqliteReceiptStore:
         import sqlite3
 
         key = _validate_receipt(receipt)
-        body = json.dumps(
-            receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
-        )
+        body = _canonical(receipt)
         with self._lock:
             try:
                 self._conn.execute(
@@ -212,7 +223,7 @@ class SqliteReceiptStore:
             except sqlite3.IntegrityError:
                 self._conn.rollback()
                 existing = self.get(key)
-                if existing != receipt:
+                if existing is None or _canonical(existing) != body:
                     raise ReceiptConflictError(
                         f"conflicting receipt for idempotency key {key!r}; "
                         "original preserved"
