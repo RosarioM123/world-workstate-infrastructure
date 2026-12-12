@@ -1645,11 +1645,8 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        try:
-            raw = _coerce_key_bytes(key)
-            _require_optional_str(expected_kid, "expected_kid")
-        except TypeError:
-            return False
+        raw = _coerce_key_bytes(key)
+        _require_optional_str(expected_kid, "expected_kid")
         if not raw:
             # An empty HMAC key is forgeable by anyone; sign_tip
             # refuses to create one, and verification must refuse
@@ -1743,11 +1740,8 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        try:
-            pub = _require_bytes_like(public_key, "public_key")
-            _require_optional_str(expected_kid, "expected_kid")
-        except TypeError:
-            return False
+        pub = _require_bytes_like(public_key, "public_key")
+        _require_optional_str(expected_kid, "expected_kid")
         if len(pub) != 32:
             return False
         if signed_tip.get("alg") != "ed25519":
@@ -1846,10 +1840,7 @@ class World:
         """
         if not isinstance(cert, dict):
             return False
-        try:
-            old_public_key = _require_bytes_like(old_public_key, "public_key")
-        except TypeError:
-            return False
+        old_public_key = _require_bytes_like(old_public_key, "public_key")
         if len(old_public_key) != 32:
             return False
         if cert.get("alg") != "ed25519-rotation":

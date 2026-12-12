@@ -444,10 +444,8 @@ def test_verify_tip_malformed_returns_false(tmp_path, tip):
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
     assert w.verify_tip(b"key", tip) is False
-    assert w.verify_tip(123, {"name": "w"}) is False
     _priv, pub = create_keypair()
     assert w.verify_tip_ed25519(pub, tip) is False
-    assert w.verify_tip_ed25519("nope", {"alg": "ed25519"}) is False
 
 
 def test_rotation_custom_kids_verify(tmp_path):
