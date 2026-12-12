@@ -28,6 +28,7 @@ under a new saga_id after aborting the orphaned steps.
 from __future__ import annotations
 
 import time
+import uuid
 from typing import Any
 
 from . import transactions as tx
@@ -42,6 +43,12 @@ _FAILED = frozenset({tx.ABORTED, tx.NEEDS_REVIEW})
 
 class SagaError(Exception):
     """A saga definition or operation was rejected."""
+
+
+def _require_canonical(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{label} must be a nonempty string without surrounding whitespace")
+    return value
 
 
 def _records(doc: dict[str, Any]) -> dict[str, Any]:
@@ -60,13 +67,11 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         if not isinstance(step, dict):
             raise TypeError(f"step {i} must be a dict")
         tx_id, kind, payload = step.get("tx_id"), step.get("kind"), step.get("payload")
-        if not isinstance(tx_id, str) or not tx_id:
-            raise ValueError(f"step {i} tx_id must be a non-empty string")
+        tx_id = _require_canonical(tx_id, f"step {i} tx_id")
         if tx_id in seen:
             raise ValueError(f"duplicate step tx_id {tx_id!r}")
         seen.add(tx_id)
-        if not isinstance(kind, str) or not kind:
-            raise ValueError(f"step {i} kind must be a non-empty string")
+        kind = _require_canonical(kind, f"step {i} kind")
         if not isinstance(payload, dict):
             raise TypeError(f"step {i} payload must be a dict")
         # Strict JSON upfront for every step and compensation, so
@@ -82,10 +87,9 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         if compensation is not None:
             if not isinstance(compensation, dict):
                 raise TypeError(f"step {i} compensation must be a dict or None")
-            if not isinstance(compensation.get("kind"), str) or not compensation.get(
-                "kind"
-            ):
-                raise ValueError(f"step {i} compensation kind is required")
+            _require_canonical(
+                compensation.get("kind"), f"step {i} compensation kind"
+            )
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
             compensation = {
@@ -120,10 +124,10 @@ def create_saga(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Propose every step transaction and record the saga."""
+    _require_canonical(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
-    if not isinstance(saga_id, str) or not saga_id:
-        raise ValueError("saga_id must be a non-empty string")
+    saga_id = _require_canonical(saga_id, "saga_id")
     clean = _validate_steps(steps)
     w = world if isinstance(world, World) else World(world)
     if saga_id in _records(w.state()):
@@ -146,6 +150,7 @@ def create_saga(
         "created_at": time.time(),
         "compensating": False,
     }
+    key_override: str | None = None
     for _ in range(8):
         doc, version = w.read()
         records = _records(doc)
@@ -154,14 +159,22 @@ def create_saga(
         new_doc = dict(doc)
         new_doc[SAGA_KEY] = {**records, saga_id: record}
         try:
-            w.update(
+            seq = w.update(
                 new_doc,
                 actor=actor,
                 note=f"create saga {saga_id}",
                 expected_version=version,
-                idempotency_key=f"saga:{saga_id}:created",
+                idempotency_key=key_override or f"saga:{saga_id}:created",
             )
         except ConflictError:
+            continue
+        if seq <= version:
+            # Deterministic-key replay whose record is not in the
+            # document (wipe or squat): retry incarnation-unique
+            # instead of reporting a creation that never landed.
+            if _records(w.state()).get(saga_id) == record:
+                return _deepcopy_state(record)
+            key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
             continue
         return _deepcopy_state(record)
     raise SagaError(f"saga {saga_id!r} stayed contended")
@@ -212,9 +225,15 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
             overall = "compensated"
         else:
             overall = "completed"
-    elif saga.get("compensating") and _compensation_done(w, saga, statuses):
+    elif failed and needs_undo and _compensation_done(w, saga, statuses):
+        # Derive from the compensation transactions themselves: a
+        # correct compensation committed manually (flag never set,
+        # begin_compensation a no-op) is compensated, not
+        # needs_compensation forever.
         overall = "compensated"
-    elif saga.get("compensating"):
+    elif saga.get("compensating") or (
+        failed and needs_undo and any(_compensation_activity(w, saga))
+    ):
         overall = "compensating"
     elif (
         failed
@@ -255,11 +274,25 @@ def _compensation_records(
     compensation = step.get("compensation")
     if compensation is None:
         return []
-    return [
-        record
-        for record in _marker_records(world, saga_id, step["tx_id"])
-        if record.get("kind") == compensation.get("kind")
-    ]
+    declared = {
+        **compensation.get("payload", {}),
+        "saga_id": saga_id,
+        "compensates": step["tx_id"],
+    }
+    out = []
+    for record in _marker_records(world, saga_id, step["tx_id"]):
+        if record.get("kind") != compensation.get("kind"):
+            continue
+        payload = record.get("payload")
+        # Payload minus markers must equal the declared payload:
+        # a same-kind squat refunding $1 for a declared $100 is
+        # not a compensation and must not block the real one.
+        # Canonical JSON keeps 1, True, and 1.0 distinct.
+        if isinstance(payload, dict) and tx._canonical_json(
+            payload
+        ) == tx._canonical_json(declared):
+            out.append(record)
+    return out
 
 
 def _marker_records(
@@ -285,10 +318,14 @@ def _squatted_compensations(
     compensation = step.get("compensation")
     if compensation is None:
         return []
+    valid_tx_ids = {
+        record.get("tx_id")
+        for record in _compensation_records(world, saga_id, step)
+    }
     return [
         record
         for record in _marker_records(world, saga_id, step["tx_id"])
-        if record.get("kind") != compensation.get("kind")
+        if record.get("tx_id") not in valid_tx_ids
     ]
 
 
@@ -399,6 +436,7 @@ def begin_compensation(
     Idempotent: a second call proposes nothing new, because the
     plan excludes steps whose compensation is already in flight.
     """
+    _require_canonical(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
     w = world if isinstance(world, World) else World(world)
@@ -423,23 +461,43 @@ def begin_compensation(
             registry=registry,
         )
         created.append(entry["compensation_tx_id"])
-    if created:
+    # Set the flag also when compensation transactions already
+    # exist (crash after proposing, before the flag write): a
+    # second begin proposes nothing, but the flag must still land.
+    has_activity = any(
+        _compensation_records(w, saga_id, step) for step in saga["steps"]
+    )
+    if created or has_activity:
+        key_override = None
         for _ in range(8):
             doc, version = w.read()
             records = _records(doc)
+            if saga_id not in records:
+                raise SagaError(f"saga {saga_id!r} disappeared")
             record = _deepcopy_state(records[saga_id])
+            if record.get("compensating") is True and not created:
+                break
             record["compensating"] = True
             new_doc = dict(doc)
             new_doc[SAGA_KEY] = {**records, saga_id: record}
             try:
-                w.update(
+                seq = w.update(
                     new_doc,
                     actor=actor,
                     note=f"begin compensation for saga {saga_id}",
                     expected_version=version,
-                    idempotency_key=f"saga:{saga_id}:compensating",
+                    idempotency_key=key_override
+                    or f"saga:{saga_id}:compensating",
                 )
             except ConflictError:
+                continue
+            if seq <= version:
+                stored = _records(w.state()).get(saga_id)
+                if isinstance(stored, dict) and stored.get("compensating") is True:
+                    break
+                key_override = (
+                    f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
+                )
                 continue
             break
     return created
