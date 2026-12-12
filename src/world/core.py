@@ -289,6 +289,55 @@ def _deepcopy_state(value: Any) -> Any:
     return root
 
 
+def _deepcopy_unshared(value: Any) -> Any:
+    """Deep copy without preserving shared-reference identity.
+
+    Encryption and decryption mutate the copy in place at a field
+    path; with aliasing preserved, encrypting ``x.secret`` also
+    encrypted an aliased ``y`` pointing at the same dict. Each
+    occurrence gets its own copy here. Iterative like
+    :func:`_deepcopy_state`; cycles are rejected cleanly first (a
+    cyclic state is not JSON), and a heavily shared DAG expands to
+    its tree size, which is the price of unaliasing.
+    """
+    if not isinstance(value, (dict, list)):
+        return copy.deepcopy(value)
+    # Cycle check with enter/exit markers.
+    ancestors: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(value, False)]
+    while stack:
+        node, exiting = stack.pop()
+        if not isinstance(node, (dict, list)):
+            continue
+        if exiting:
+            ancestors.discard(id(node))
+            continue
+        if id(node) in ancestors:
+            raise ValueError("state must not contain cycles")
+        ancestors.add(id(node))
+        stack.append((node, True))
+        children = node.values() if isinstance(node, dict) else node
+        stack.extend((child, False) for child in children)
+    root: dict[str, Any] | list[Any] = {} if isinstance(value, dict) else []
+    work: list[tuple[Any, Any]] = [(value, root)]
+    while work:
+        src, dst = work.pop()
+        items = src.items() if isinstance(src, dict) else enumerate(src)
+        for key, item in items:
+            if isinstance(item, (dict, list)):
+                child: dict[str, Any] | list[Any] = {} if isinstance(item, dict) else []
+                if isinstance(dst, dict):
+                    dst[key] = child
+                else:
+                    dst.append(child)
+                work.append((item, child))
+            elif isinstance(dst, dict):
+                dst[key] = copy.deepcopy(item)
+            else:
+                dst.append(copy.deepcopy(item))
+    return root
+
+
 def _deepcopy_child(
     item: Any, memo: dict[int, Any], stack: list[tuple[Any, Any]]
 ) -> Any:
@@ -392,6 +441,44 @@ def _set_path(doc: Any, path: str, value: Any) -> None:
         cur[int(last)] = value
     else:
         raise TypeError(f"path {path!r} traverses a non-container value")
+
+
+def _resolve_encrypt_field(doc: Any, field: str) -> Any:
+    """Resolve an encrypt field path, or _MISSING when truly absent.
+
+    Raises ValueError for two silent-plaintext traps: a non-canonical
+    list index ("items.01.secret", Arabic digits), whose AAD path
+    would not match the canonical path decryption constructs, and a
+    literal dotted key ({"a.b": secret} for field "a.b"), which dot
+    resolution misses while the secret sits in plain sight. Truly
+    absent fields still return _MISSING (pinned skip semantics).
+    """
+    parts = field.split(".")
+    cur = doc
+    for i, part in enumerate(parts):
+        if isinstance(cur, dict):
+            if part not in cur:
+                if ".".join(parts[i:]) in cur:
+                    raise ValueError(
+                        f"field {field!r} matches a literal dotted key, "
+                        "not a nested path; rename the key to encrypt it"
+                    )
+                return _MISSING
+            cur = cur[part]
+        elif isinstance(cur, list):
+            if part.isdigit() and not (
+                _is_index_part(part) and str(int(part)) == part
+            ):
+                raise ValueError(
+                    f"field {field!r} has a non-canonical list index "
+                    f"{part!r}; use the canonical decimal index"
+                )
+            if not _is_index_part(part) or int(part) >= len(cur):
+                return _MISSING
+            cur = cur[int(part)]
+        else:
+            return _MISSING
+    return cur
 
 
 def _genesis_prev_hash(name: str) -> str:
@@ -1701,11 +1788,28 @@ class World:
         field_list = list(fields)
         for field in field_list:
             _require_str(field, "field")
-        new_state = _deepcopy_state(state)
+            _reject_surrogates(field, "field")
+        # Overlapping fields (ancestor/descendant, or duplicates)
+        # cannot round-trip: encrypting "a" after "a.b" wraps the
+        # inner envelope, and decryption stops at the outer one,
+        # leaving ciphertext where plaintext belongs. Reject cleanly.
+        split_fields = [field.split(".") for field in field_list]
+        for i, parts in enumerate(split_fields):
+            for other in split_fields[i + 1:]:
+                n = min(len(parts), len(other))
+                if parts[:n] == other[:n]:
+                    raise ValueError(
+                        "overlapping field paths cannot be encrypted "
+                        f"together: {'.'.join(parts)!r} and "
+                        f"{'.'.join(other)!r}"
+                    )
+        new_state = _deepcopy_unshared(state)
         records: list[dict[str, Any]] = []
         for field in field_list:
-            value = _get_path(new_state, field)
-            if value is _MISSING or _fieldcrypto.is_envelope(value):
+            value = _resolve_encrypt_field(new_state, field)
+            # Only a full valid envelope is skipped; a marker-only
+            # dict is plaintext and gets encrypted like anything else.
+            if value is _MISSING or _fieldcrypto.is_full_envelope(value):
                 continue
             data_key = secrets.token_bytes(32)
             key_id = secrets.token_hex(8)
@@ -1737,28 +1841,83 @@ class World:
         ``seq`` tags the rows with the version whose envelopes reference
         them (left NULL for rejected proposals, whose evidence rows stay
         decryptable).
+
+        Escrow is append-only per key_id: re-storing an identical
+        record is idempotent, but overwriting an existing key_id with
+        different content is refused, since silently replacing a
+        wrapped key would orphan or swap the decryption material for
+        envelopes already in the chain. Record fields are type-checked
+        cleanly instead of leaking sqlite or KeyError failures.
         """
-        rows = [
-            (
-                r["key_id"],
-                seq if seq is not None else r.get("seq"),
-                r["field"],
-                r["wrapped_key"],
-                r["key_fp"],
-                r["created_at"],
+        if seq is not None:
+            _require_int(seq, "seq")
+        if isinstance(key_records, (str, bytes, dict)):
+            raise TypeError("key_records must be an iterable of records")
+        rows: list[tuple[Any, ...]] = []
+        seen: dict[str, tuple[Any, ...]] = {}
+        for record in key_records:
+            if not isinstance(record, dict):
+                raise TypeError(
+                    f"key record must be a dict, got {type(record).__name__}"
+                )
+            for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
+                if name not in record:
+                    raise ValueError(f"key record is missing {name!r}")
+                _require_str(record[name], name)
+                _reject_surrogates(record[name], name)
+            if not record["key_id"]:
+                raise ValueError("key_id must not be empty")
+            rec_seq = seq if seq is not None else record.get("seq")
+            if rec_seq is not None:
+                _require_int(rec_seq, "seq")
+            row = (
+                record["key_id"],
+                rec_seq,
+                record["field"],
+                record["wrapped_key"],
+                record["key_fp"],
+                record["created_at"],
             )
-            for r in key_records
-        ]
+            prior = seen.get(record["key_id"])
+            if prior is not None:
+                if prior != row:
+                    raise ValueError(
+                        f"conflicting key records for key_id "
+                        f"{record['key_id']!r} in one batch"
+                    )
+                continue
+            seen[record["key_id"]] = row
+            rows.append(row)
         if not rows:
             return
         with closing(self._connect()) as cx:
-            cx.executemany(
-                "INSERT OR REPLACE INTO field_keys"
-                " (key_id, seq, field, wrapped_key, key_fp, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                rows,
-            )
-            cx.commit()
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                for row in rows:
+                    existing = cx.execute(
+                        "SELECT key_id, seq, field, wrapped_key, key_fp,"
+                        " created_at FROM field_keys WHERE key_id = ?",
+                        (row[0],),
+                    ).fetchone()
+                    if existing is not None:
+                        if tuple(existing) != row:
+                            raise ValueError(
+                                f"field key {row[0]!r} already exists "
+                                "with different content; refusing to "
+                                "overwrite escrowed key material"
+                            )
+                        continue
+                    cx.execute(
+                        "INSERT INTO field_keys"
+                        " (key_id, seq, field, wrapped_key, key_fp, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        row,
+                    )
+            except BaseException:
+                cx.rollback()
+                raise
+            else:
+                cx.commit()
 
     def field_keys(self) -> list[dict[str, Any]]:
         """All escrowed wrapped field keys, in creation order.
@@ -1811,6 +1970,33 @@ class World:
             raise ValueError(
                 "update_encrypted refuses idempotency_key: encrypt the state"
                 " with encrypt_fields and manage the replay explicitly"
+            )
+        # Validate everything pre-validatable before escrowing, so a
+        # bad actor type, a NaN elsewhere in the state, an unknown
+        # kwarg, or a stale expected_version does not orphan escrow
+        # rows for an update that never happens. Invariant rejection
+        # still escrows by design (the rejected attempt is evidence).
+        unknown = set(kw) - {"actor", "note", "expected_version", "idempotency_key"}
+        if unknown:
+            raise TypeError(
+                f"update_encrypted got unexpected arguments: {sorted(unknown)}"
+            )
+        _validate_write_metadata(
+            actor=kw.get("actor"),
+            note=kw.get("note", ""),
+            expected_version=kw.get("expected_version"),
+            idempotency_key=None,
+        )
+        if not isinstance(state, dict):
+            raise TypeError(f"state must be a dict, got {type(state).__name__}")
+        try:
+            _canonical(state)
+        except TypeError as e:
+            raise ValueError(f"state is not JSON-serializable: {e}") from e
+        expected = kw.get("expected_version")
+        if expected is not None and expected != self.version:
+            raise ConflictError(
+                f"expected version {expected}, current is {self.version}"
             )
         new_state, records = self.encrypt_fields(master_key, state, fields)
         self.store_field_keys(records)
@@ -1867,7 +2053,9 @@ class World:
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
         _require_string_keys(state)
-        out = _deepcopy_state(state)
+        # Unshared copy: aliased envelopes each decrypt in place
+        # without one occurrence's plaintext overwriting the other.
+        out = _deepcopy_unshared(state)
 
         # Explicit stack, not recursion: a storable state can nest past
         # the interpreter recursion limit (Day 28 13:00). Each item is

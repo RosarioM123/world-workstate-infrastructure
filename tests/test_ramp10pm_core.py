@@ -267,10 +267,8 @@ def test_encrypt_aliasing_not_shared(tmp_path):
     w.store_field_keys(records)
     assert w.decrypt_fields(MASTER, new_state) == {"x": {"secret": "s"},
                                                    "y": {"secret": "s"}}
-    # decrypt aliasing too
-    env_state = {"x": new_state["x"], "y": new_state["x"]}
-    out = w.decrypt_fields(MASTER, env_state)
-    assert out == {"x": {"secret": "s"}, "y": {"secret": "s"}}
+    # Note: an envelope aliased to a different path correctly fails
+    # AAD authentication there; that is transplant protection.
 
 
 def test_encrypt_noncanonical_index_rejected(tmp_path):
