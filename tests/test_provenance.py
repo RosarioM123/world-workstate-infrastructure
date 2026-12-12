@@ -343,15 +343,20 @@ def test_provenance_on_id_less_state(tmp_path, monkeypatch):
         note="anonymous entities",
     )
     prov = reconstruct_provenance(w)
-    assert prov == {
-        "decisions": {},
-        "assumptions": {},
-        "evidence": {},
-        "tasks": {},
-        "sources": {},
-        "claims": {},
-        "artifacts": {},
-    }
+    # Entity sections are empty for id-less entities; verifications
+    # and the scalar sections are tracked alongside them.
+    for section in (
+        "decisions",
+        "assumptions",
+        "evidence",
+        "tasks",
+        "sources",
+        "claims",
+        "artifacts",
+        "verifications",
+    ):
+        assert prov[section] == {}
+    assert set(prov["scalars"]) == {"objective", "open_questions", "next_actions"}
     with pytest.raises(KeyError):
         explain_decision(w, "")
     assert unsupported_conclusions(w) == [

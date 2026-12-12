@@ -159,6 +159,7 @@ def _entities_by_section(
         "sources": {s.id: s.to_dict() for s in state.sources if s.id},
         "claims": {c.id: c.to_dict() for c in state.claims if c.id},
         "artifacts": {a.id: a.to_dict() for a in state.artifacts if a.id},
+        "verifications": {v.id: v.to_dict() for v in state.verifications if v.id},
     }
 
 
@@ -169,35 +170,34 @@ def reconstruct_provenance(
 
     Returns one mapping per section (``decisions``, ``assumptions``,
     ``evidence``, ``tasks``, ``sources``, ``claims``,
-    ``artifacts``). Each entity id maps to a record with
-    ``introduced_seq``, ``introduced_by`` (actor string),
+    ``artifacts``, ``verifications``). Each entity id maps to a
+    record with ``introduced_seq``, ``introduced_by`` (actor string),
     ``introduced_at`` (timestamp), ``introduced_note``, and
     ``changed_seqs``: the later committed versions where the
     entity's content differed from the previous snapshot. Entities
     without an id cannot be tracked across snapshots and are absent.
-    With ``version=``, the derivation stops at that committed
-    version, so a pinned version reproduces its own provenance.
+    A ``scalars`` mapping carries the same record shape for the
+    non-entity sections (``objective``, ``open_questions``,
+    ``next_actions``), which used to change invisibly. With
+    ``version=``, the derivation stops at that committed version, so
+    a pinned version reproduces its own provenance.
     """
     _require_version_arg(version)
     w = _coerce_world(world)
-    provenance: dict[str, dict[str, dict[str, Any]]] = {
-        "decisions": {},
-        "assumptions": {},
-        "evidence": {},
-        "tasks": {},
-        "sources": {},
-        "claims": {},
-        "artifacts": {},
-    }
-    previous: dict[str, dict[str, dict[str, Any]]] = {
-        "decisions": {},
-        "assumptions": {},
-        "evidence": {},
-        "tasks": {},
-        "sources": {},
-        "claims": {},
-        "artifacts": {},
-    }
+    sections = (
+        "decisions",
+        "assumptions",
+        "evidence",
+        "tasks",
+        "sources",
+        "claims",
+        "artifacts",
+        "verifications",
+    )
+    provenance: dict[str, Any] = {name: {} for name in sections}
+    provenance["scalars"] = {}
+    previous: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in sections}
+    previous_scalars: dict[str, Any] = {}
     for seq, row, state in _snapshots(w, version=version):
         current = _entities_by_section(state)
         for section, entities in current.items():
@@ -214,6 +214,24 @@ def reconstruct_provenance(
                 elif previous[section].get(entity_id) != content:
                     record["changed_seqs"].append(seq)
         previous = current
+        scalars = {
+            "objective": state.objective,
+            "open_questions": list(state.open_questions),
+            "next_actions": list(state.next_actions),
+        }
+        for name, value in scalars.items():
+            record = provenance["scalars"].get(name)
+            if record is None:
+                provenance["scalars"][name] = {
+                    "introduced_seq": seq,
+                    "introduced_by": row["actor"],
+                    "introduced_at": row["timestamp"],
+                    "introduced_note": row["note"],
+                    "changed_seqs": [],
+                }
+            elif previous_scalars.get(name) != value:
+                record["changed_seqs"].append(seq)
+        previous_scalars = scalars
     return provenance
 
 
@@ -277,7 +295,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
 
     Returns ``(status, detail)`` where status is one of
     ``"supported"``, ``"no_evidence"``, ``"evidence_missing"``,
-    ``"evidence_challenged"``,
+    ``"claim_missing"``, ``"evidence_challenged"``,
     ``"weakened_by_invalidated_assumption"``. The evidence a
     decision rests on is its direct ``evidence_ids`` plus the
     evidence cited by the claims in its ``claim_ids``. A decision
@@ -291,6 +309,12 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     skip them.
     """
     claims_by_id = {c.id: c for c in state.claims if c.id}
+    missing_claims = [cid for cid in decision.claim_ids if cid not in claims_by_id]
+    if missing_claims:
+        return (
+            "claim_missing",
+            "cited claim no longer in state: " + ", ".join(missing_claims),
+        )
     # Only live claims carry support: a retracted, superseded, or
     # refuted claim is history, and resting a decision on it alone
     # used to read as supported.
@@ -333,6 +357,36 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
             "evidence_challenged",
             "cited evidence is contradicted: " + "; ".join(challenged),
         )
+    # A contradicting item cited alongside support disputes the
+    # conclusion even when no claim links the pair and no challenges
+    # target is recorded: citing both sides is not settled support.
+    contradictors = [
+        eid
+        for eid in dict.fromkeys(cited)
+        if evidence_by_id[eid].stance == "contradicts"
+    ]
+    supporting_cited = [
+        eid for eid in cited if evidence_by_id[eid].stance == "supports"
+    ]
+    if contradictors and supporting_cited:
+        return (
+            "evidence_challenged",
+            "cited evidence includes contradicting item(s): "
+            + ", ".join(contradictors),
+        )
+    # A contested or disputed claim is not settled basis, even when
+    # its supporting evidence is itself unchallenged.
+    unsettled = [
+        claim.id
+        for claim in live_claims
+        if claim.status == "contested" or claim.verification == "disputed"
+    ]
+    if unsettled:
+        return (
+            "evidence_challenged",
+            "decision rests on contested or disputed claim(s): "
+            + ", ".join(unsettled),
+        )
     invalidated = {
         a.validated_by
         for a in state.assumptions
@@ -364,14 +418,19 @@ def explain_decision(
     Returns the decision's current fields at ``version`` (default:
     latest committed), the provenance record that introduced it, how
     many revisions it has had, the decisions it supersedes and the
-    one that supersedes it, its backing evidence with claims,
-    sources, and classifications, and its support status.
+    one that supersedes it, the claims it rests on (``claims``, with
+    status and verification; a cited claim absent from the state is
+    marked ``missing`` rather than misread as retracted), its backing
+    evidence (direct citations plus evidence reached through live
+    claims only), and its support status.
     ``human_approved`` is always None: WORLD records no approval
     marker, and the note says so. Raises KeyError for an unknown
     decision id.
     """
     _require_str_arg(decision_id, "decision_id")
     _require_version_arg(version)
+    if not decision_id:
+        raise KeyError("no decision with an empty id can be explained")
     w = _coerce_world(world)
     state = load_state(w, version=version)
     decision: Decision | None = None
@@ -389,12 +448,34 @@ def explain_decision(
     claims_by_id = {c.id: c for c in state.claims if c.id}
     evidence: list[dict[str, Any]] = []
     seen_evidence: set[str] = set()
+    claims_out: list[dict[str, Any]] = []
+    for cid in decision.claim_ids:
+        claim = claims_by_id.get(cid)
+        if claim is None:
+            claims_out.append({"id": cid, "missing": True})
+        else:
+            claims_out.append(
+                {
+                    "id": claim.id,
+                    "text": claim.text,
+                    "status": claim.status,
+                    "verification": claim.verification,
+                    "confidence": claim.confidence,
+                    "evidence_ids": list(claim.evidence_ids),
+                    "missing": False,
+                }
+            )
     cited_via: list[tuple[str, str | None]] = [
         (eid, None) for eid in decision.evidence_ids
     ]
     for cid in decision.claim_ids:
         claim = claims_by_id.get(cid)
-        if claim is not None:
+        # Only live claims carry backing evidence; evidence reached
+        # solely through a retracted, superseded, or refuted claim
+        # is history, not support, and listing it as backing hid
+        # exactly that.
+        if claim is not None and claim.status in ("asserted", "contested") \
+                and claim.verification != "refuted":
             cited_via.extend((eid, cid) for eid in claim.evidence_ids)
     for eid, via_claim_id in cited_via:
         e = by_id.get(eid)
@@ -408,6 +489,7 @@ def explain_decision(
                 "source": e.source,
                 "kind": e.kind,
                 "classification": classify_evidence(e),
+                "stance": e.stance,
                 "via_claim_id": via_claim_id,
             }
         )
@@ -430,6 +512,8 @@ def explain_decision(
         "status": decision.status,
         "supersedes": decision.supersedes,
         "evidence_ids": list(decision.evidence_ids),
+        "claim_ids": list(decision.claim_ids),
+        "claims": claims_out,
         "evidence": evidence,
         "introduced": dict(introduced),
         "revision_count": 1 + len(introduced["changed_seqs"]),
@@ -454,6 +538,8 @@ def evidence_for_assumption(
     """
     _require_str_arg(assumption_id, "assumption_id")
     _require_version_arg(version)
+    if not assumption_id:
+        raise KeyError("no assumption with an empty id can be explained")
     w = _coerce_world(world)
     state = load_state(w, version=version)
     assumption: Assumption | None = None
@@ -549,8 +635,10 @@ def state_diff(
 
     Returns, per section (``decisions``, ``assumptions``,
     ``evidence``, ``tasks``, ``sources``, ``claims``,
-    ``artifacts``), the entities added, removed, and
-    changed between the two versions, keyed by id, plus the
+    ``artifacts``, ``verifications``), the entities added, removed,
+    and changed between the two versions, keyed by id, a
+    ``scalars`` mapping for ``objective``, ``open_questions``, and
+    ``next_actions`` (before, after, changed), plus the
     committed versions in between with their actor, timestamp, and
     note. A changed entry carries the before and after dicts.
     Id-less entities are compared by content. Raises ValueError
@@ -591,6 +679,7 @@ def state_diff(
         ("sources", before.sources, after.sources),
         ("claims", before.claims, after.claims),
         ("artifacts", before.artifacts, after.artifacts),
+        ("verifications", before.verifications, after.verifications),
     )
     for name, before_items, after_items in sections:
         before_by_id = {i.id: i.to_dict() for i in before_items if i.id}
@@ -606,20 +695,38 @@ def state_diff(
             for i in after_by_id
             if i in before_by_id and before_by_id[i] != after_by_id[i]
         ]
-        before_anon = sorted(
+        # Anonymous entities compare as a multiset: one anonymous
+        # item becoming two identical ones is an addition, which a
+        # membership test cannot see.
+        from collections import Counter
+
+        before_anon = Counter(
             json.dumps(i.to_dict(), sort_keys=True) for i in before_items if not i.id
         )
-        after_anon = sorted(
+        after_anon = Counter(
             json.dumps(i.to_dict(), sort_keys=True) for i in after_items if not i.id
         )
-        for content in after_anon:
-            if content not in before_anon:
-                added.append(json.loads(content))
-                before_anon.append(content)
-        for content in before_anon:
-            if content not in after_anon:
-                removed.append(json.loads(content))
+        for content in sorted((after_anon - before_anon).elements()):
+            added.append(json.loads(content))
+        for content in sorted((before_anon - after_anon).elements()):
+            removed.append(json.loads(content))
         diff[name] = {"added": added, "removed": removed, "changed": changed}
+    diff["scalars"] = {
+        name: {
+            "before": before_value,
+            "after": after_value,
+            "changed": before_value != after_value,
+        }
+        for name, before_value, after_value in (
+            ("objective", before.objective, after.objective),
+            (
+                "open_questions",
+                list(before.open_questions),
+                list(after.open_questions),
+            ),
+            ("next_actions", list(before.next_actions), list(after.next_actions)),
+        )
+    }
     return diff
 
 
@@ -629,10 +736,12 @@ def unsupported_conclusions(
     """Which live conclusions are no longer supported, at ``version``.
 
     One row per accepted or proposed decision whose support fails:
-    ``no_evidence`` (it cites nothing), ``evidence_missing`` (a
-    cited evidence id is not in the current state),
-    ``evidence_challenged`` (cited evidence is contradicted by an
-    item bearing on a shared claim, Prompt 9 Priority 2), or
+    ``no_evidence`` (it cites nothing, or only dead claims),
+    ``evidence_missing`` (a cited evidence id is not in the current
+    state), ``claim_missing`` (a cited claim id is not in the
+    current state), ``evidence_challenged`` (cited evidence is
+    contradicted, a contradicting item is cited alongside support,
+    or the decision rests on a contested or disputed claim), or
     ``weakened_by_invalidated_assumption`` (cited evidence validated
     an assumption that is now invalidated). Superseded and reversed
     decisions are not live conclusions and are skipped. An empty
